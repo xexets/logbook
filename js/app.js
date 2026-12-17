@@ -330,7 +330,7 @@ function renderEditor(isNew) {
       </fieldset>
       ${crag ? `
         <fieldset><legend>Routes</legend>
-          <div id="routes">${(a.routes || []).map(routeRow).join("")}</div>
+          <div id="routes">${(a.routes || []).map((r) => routeRow(r)).join("")}</div>
           <button class="btn small" data-addroute>+ Add route</button>
           <details><summary>Paste a list (one route per line, OneNote style)</summary>
             <textarea id="paste" rows="4" placeholder="6a+ - Slalom - da secondo"></textarea>
@@ -502,7 +502,50 @@ function bindPosition(isNew, obj = draft, autoFill = true) {
     const dl = $("#dl-sec", sheet); if (dl) dl.innerHTML = knownSectors(f.elements.place.value).map((x) => `<option value="${esc(x)}">`).join("");
   });
   f.elements.sector?.addEventListener("change", auto);
+  if (isNew) locateHere(obj, f, setPos);
   setTimeout(() => { if (document.contains(el)) m.invalidateSize(); }, 50);
+}
+
+// new climbs (no GPX expected): start from where the phone is now
+const geoTried = new Set();
+function distKm(a, b, c, d) {
+  const r = Math.PI / 180, x = (d - b) * r * Math.cos(((a + c) / 2) * r), y = (c - a) * r;
+  return Math.sqrt(x * x + y * y) * 6371;
+}
+function locateHere(obj, f, setPos) {
+  if (!isClimbing(f.elements.kind.value) || obj.gpxFile || obj.latitude != null || geoTried.has(obj.id) || !navigator.geolocation) return;
+  geoTried.add(obj.id);
+  const note = $("#pos-note", sheet);
+  note.textContent = "Finding your current location…";
+  navigator.geolocation.getCurrentPosition(async ({ coords }) => {
+    if (!document.contains(f) || obj.latitude != null) return;
+    const lat = coords.latitude, lon = coords.longitude;
+    // nearest crag you have logged before, within 1.5 km
+    let best = null, bd = 1.5;
+    for (const x of data.activities) {
+      if (!isClimbing(x.kind) || x.latitude == null || !x.place) continue;
+      const dk = distKm(lat, lon, x.latitude, x.longitude);
+      if (dk < bd) { bd = dk; best = x; }
+    }
+    if (best) {
+      if (!f.elements.place.value) f.elements.place.value = best.place;
+      if (f.elements.sector && !f.elements.sector.value && best.sector) f.elements.sector.value = best.sector;
+      if (!f.elements.country.value && best.country) f.elements.country.value = best.country;
+      const dl = $("#dl-sec", sheet); if (dl) dl.innerHTML = knownSectors(f.elements.place.value).map((x) => `<option value="${esc(x)}">`).join("");
+      setPos(lat, lon, `Your current location — near ${placeLine(best)}. Edit if needed.`, 15);
+      return;
+    }
+    setPos(lat, lon, "Your current location. Tap the map or drag the pin to change it.", 15);
+    try {
+      const r = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=14&lat=${lat}&lon=${lon}`);
+      const ad = (await r.json()).address || {};
+      if (!document.contains(f)) return;
+      const name = ad.village || ad.town || ad.hamlet || ad.suburb || ad.city || ad.municipality || "";
+      if (name && !f.elements.place.value) f.elements.place.value = name;
+      if (ad.country && !f.elements.country.value) f.elements.country.value = ad.country;
+    } catch {}
+  }, () => { if (document.contains(note) && obj.latitude == null) note.textContent = "Location not available — search, or tap the map to set the position"; },
+  { enableHighAccuracy: true, timeout: 15000, maximumAge: 120000 });
 }
 
 async function importGPX(file, isNew) {

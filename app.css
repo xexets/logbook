@@ -26,8 +26,10 @@ h1 { font-size: 28px; margin: 0; letter-spacing: -.02em; }
 .row > * { flex: 1; min-width: 0; }
 input, select, textarea {
   font: inherit; color: var(--ink); background: var(--field); border: 1px solid transparent;
-  border-radius: 10px; padding: 9px 11px; width: 100%; -webkit-appearance: none; appearance: none;
+  border-radius: 10px; padding: 9px 11px; width: 100%; min-width: 0; max-width: 100%; -webkit-appearance: none; appearance: none;
 }
+input[type=date] { display: block; min-height: 42px; text-align: left; }
+input[type=date]::-webkit-date-and-time-value { text-align: left; }
 select { background-image: linear-gradient(45deg, transparent 50%, var(--dim) 50%), linear-gradient(135deg, var(--dim) 50%, transparent 50%);
   background-position: calc(100% - 15px) 55%, calc(100% - 10px) 55%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 26px; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
@@ -69,10 +71,10 @@ section { margin-top: 10px; }
 
 /* sheet (record / editors) */
 dialog#sheet { width: 100%; max-width: 760px; height: 100%; max-height: 100%; margin: 0 auto; padding: 0; border: 0;
-  background: var(--bg); color: var(--ink); overflow-y: auto; -webkit-overflow-scrolling: touch; }
+  background: var(--bg); color: var(--ink); overflow-y: auto; overflow-x: hidden; -webkit-overflow-scrolling: touch; }
 dialog#sheet::backdrop { background: rgba(0,0,0,.35); }
 .sheet-bar { position: sticky; top: 0; z-index: 600; display: flex; justify-content: space-between; align-items: center;
-  padding: calc(10px + var(--safe-t)) 14px 10px; background: color-mix(in srgb, var(--bg) 88%, transparent);
+  padding: calc(10px + var(--safe-t)) calc(14px + env(safe-area-inset-right, 0px)) 10px calc(14px + env(safe-area-inset-left, 0px)); background: color-mix(in srgb, var(--bg) 88%, transparent);
   backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px); border-bottom: 1px solid var(--line); }
 .link { background: none; border: 0; font: inherit; color: var(--accent); padding: 4px; text-decoration: none; }
 .link.strong { font-weight: 600; }
@@ -116,12 +118,13 @@ h3 { font-size: 15px; margin: 18px 0 8px; }
 .form label { display: grid; gap: 4px; font-size: 13px; color: var(--dim); font-weight: 500; }
 .form label.btn { display: inline-flex; color: var(--ink); width: fit-content; }
 .form input, .form select, .form textarea { background: var(--card); font-size: 16px; }
-.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.row3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.row2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px; }
+.row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.form label, fieldset, .form > * { min-width: 0; }
 fieldset { border: 0; margin: 0; padding: 12px; background: var(--card); border-radius: 14px; display: grid; gap: 10px; }
 fieldset input, fieldset select, fieldset textarea { background: var(--field) !important; }
 legend { float: left; width: 100%; font-weight: 600; font-size: 15px; padding: 0; margin-bottom: 2px; }
-.route { display: grid; grid-template-columns: 58px 1fr 104px 30px; gap: 6px; align-items: center; }
+.route { display: grid; grid-template-columns: 58px minmax(0, 1fr) 104px 30px; gap: 6px; align-items: center; }
 .route input, .route select { padding: 8px; font-size: 15px; }
 .route .x { border: 0; background: none; color: var(--dim); font-size: 16px; }
 details summary { color: var(--accent); font-size: 14px; padding: 4px 0; }
@@ -248,9 +251,10 @@ em.warn { font-style: normal; color: #d97706; }
   #toast { bottom: 20px; left: calc(50% + var(--side) / 2); }
 }
 
-.route.pitch { grid-template-columns: 28px 52px 1fr 128px 30px; }
+.route.pitch { grid-template-columns: 24px 52px minmax(0, 1fr) 112px 26px; }
 .route .pn { color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
 
 .providers { display: grid; gap: 10px; width: min(320px, 100%); }
 .providers .btn small { font-weight: 400; opacity: .7; }
 .providers .btn:disabled { opacity: .55; }
+.row > .btn { flex: none; }
