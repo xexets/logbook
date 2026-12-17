@@ -239,12 +239,20 @@ function recordRoutes(a) {
 }
 
 async function openPhoto(path) {
+  // show the quick preview straight away, then swap in the full-resolution original
   const u = (await backend.thumb(path, "large")) || (await backend.downloadURL(path));
   const v = document.createElement("dialog");
   v.className = "viewer";
-  v.innerHTML = `<img src="${esc(u)}" alt=""><button class="close" aria-label="Close">✕</button>
+  v.innerHTML = `<div class="vwrap"><img src="${esc(u)}" alt=""></div><button class="close" aria-label="Close">✕</button>
     <button class="btn small full" aria-label="Open original">Original</button>`;
   document.body.append(v); v.showModal();
+  backend.downloadURL(path).then((full) => {
+    if (!full || full === u) return;
+    const img = new Image();
+    img.onload = () => { const el = v.querySelector(".vwrap img"); if (el) el.src = full; };
+    img.src = full;
+  }).catch(() => {});
+  v.querySelector(".vwrap img").onclick = (e) => v.classList.toggle("zoom");
   v.querySelector(".close").onclick = () => { v.close(); v.remove(); };
   v.querySelector(".full").onclick = async () => window.open(await backend.downloadURL(path), "_blank");
 }
@@ -649,9 +657,9 @@ function openCrag(id) {
         <label>Notes<textarea name="cnotes" rows="5" placeholder="Approach, parking, best season, gear, topo notes…">${esc(D.notes)}</textarea></label>
       </fieldset>
       <fieldset><legend>Photos and files</legend>
-        ${D.files.length ? `<div class="grid edit">${D.files.map((p) => {
+        ${D.files.length ? `<div class="grid edit docs">${D.files.map((p) => {
           const pend = D.pending.find((x) => x.path === p);
-          return `<div class="ph${isImagePath(p) ? "" : " file"}" data-f="${esc(p)}">${isImagePath(p)
+          return `<div class="ph whole${isImagePath(p) ? "" : " file"}" data-f="${esc(p)}">${isImagePath(p)
             ? `<img ${pend ? `src="${pend.preview}"` : `data-thumb="${esc(p)}"`} alt="">`
             : `<span class="fname">📄<small>${esc(fileName(p))}</small></span>`}<button class="x" aria-label="Remove">✕</button></div>`;
         }).join("")}</div>` : `<p class="hint">Guidebook scans, topos, screenshots or PDFs.</p>`}
@@ -703,11 +711,13 @@ function openCrag(id) {
     const dir = `crags/${(loc + (sec ? " - " + sec : "")).replace(/[^\w\- ]+/g, "_")}`;
     for (const file of e.target.files) {
       const img = file.type.startsWith("image/");
-      const blob = img ? await shrink(file, 3200) : file;
+      // guide scans and topos: keep the original file (sharper lines) unless it is huge or a format browsers can't show
+      const keep = img && file.size < 8e6 && /^image\/(jpeg|png|webp|gif)$/.test(file.type);
+      const blob = img && !keep ? await shrink(file, 4096) : file;
       const base = (file.name || "file").replace(/\.[^.]+$/, "").replace(/[^\w\- ]+/g, "_") || "file";
-      const ext = img ? "jpg" : (file.name.split(".").pop() || "pdf").toLowerCase();
+      const ext = keep ? ({ "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/gif": "gif" }[file.type]) : img ? "jpg" : (file.name.split(".").pop() || "pdf").toLowerCase();
       const path = `${dir}/${base}-${Date.now().toString(36)}.${ext}`;
-      D.pending.push({ path, blob, type: img ? "image/jpeg" : file.type || "application/pdf", preview: img ? URL.createObjectURL(blob) : null });
+      D.pending.push({ path, blob, type: keep ? file.type : img ? "image/jpeg" : file.type || "application/pdf", preview: img ? URL.createObjectURL(blob) : null });
       D.files.push(path);
     }
     openCrag(id);

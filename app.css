@@ -169,7 +169,9 @@ details textarea { margin: 6px 0; }
   background: rgba(30,30,32,.92); color: #fff; padding: 10px 16px; border-radius: 12px; font-size: 14px; transition: .25s; z-index: 2000; pointer-events: none; max-width: 90vw; }
 #toast.show { opacity: 1; transform: translate(-50%, 0); }
 dialog.viewer { width: 100%; height: 100%; max-width: 100%; max-height: 100%; margin: 0; padding: 0; border: 0; background: #000; }
-dialog.viewer img { width: 100%; height: 100%; object-fit: contain; }
+dialog.viewer .vwrap { width: 100%; height: 100%; overflow: auto; -webkit-overflow-scrolling: touch; }
+dialog.viewer img { width: 100%; height: 100%; object-fit: contain; display: block; cursor: zoom-in; }
+dialog.viewer.zoom img { width: auto; height: auto; max-width: none; max-height: none; object-fit: unset; cursor: zoom-out; }
 dialog.viewer .close { position: absolute; top: calc(12px + var(--safe-t)); right: 12px; width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(255,255,255,.2); color: #fff; font-size: 18px; }
 dialog.viewer .full { position: absolute; bottom: calc(20px + var(--safe-b)); left: 50%; transform: translateX(-50%); }
 
@@ -287,3 +289,7 @@ em.warn { font-style: normal; color: #d97706; }
 .grid .ph .fname { display: grid; justify-items: center; gap: 4px; font-size: 28px; padding: 6px; text-align: center; }
 .grid .ph .fname small { font-size: 11px; color: var(--dim); overflow-wrap: anywhere; line-height: 1.2; max-height: 3.6em; overflow: hidden; }
 .crag-hd .links { margin-top: 4px; }
+.grid.docs { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.grid .ph.whole { aspect-ratio: 4 / 3; background: #fff; }
+.grid .ph.whole img { object-fit: contain; }
+.grid .ph.whole.file { background: var(--field); }
