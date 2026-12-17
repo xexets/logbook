@@ -173,3 +173,24 @@ export function parseRoutes(text) {
 }
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+/** Reads a route list copied from a theCrag sector page ("6c★★ Malaka Sport 18m", numbers on their own lines). */
+const CRAG_GRADE = String.raw`(?:[3-9][abc]?\+?(?:\/[3-9]?[abc]\+?)?|(?:E\d{1,2}(?: \d[abc])?|(?:HVS|HVD|VS|HS|VD|S|D|M)(?: \d[abc])?|V\d{1,2}|[IVX]{1,4}[+-]?)(?=[\s★☆*]))`;
+const CRAG_STYLES = "Sport|Trad|Mixed trad|Mixed|Boulder|Top rope|Aid|Ice|Alpine|DWS|Via ferrata";
+export function parseCragList(text) {
+  const out = [], seen = new Set();
+  const re = new RegExp(String.raw`^(?:\d{1,3}[.)]?\s+)?(${CRAG_GRADE})\s*[★☆*]*\s*(.+?)(?:\s+(${CRAG_STYLES}))?(?:\s+\d+\s?m)?(?:\s+\d+\s*(?:pitches|pitch|p))?(?:\s+\d+\s?m)?\s*$`, "i");
+  for (const raw of text.split(/\r?\n/)) {
+    const l = raw.replace(/\s+/g, " ").trim();
+    if (!l || /^\d{1,3}$/.test(l) || /^(warning|grade ?route|grade|route)\b/i.test(l)) continue;
+    const m = l.match(re);
+    if (!m) continue;
+    const name = m[2].replace(/[★☆]+/g, "").trim();
+    if (!name || seen.has(name.toLowerCase())) continue;
+    seen.add(name.toLowerCase());
+    const r = { name, grade: m[1] };
+    if (m[3]) r.style = m[3].toLowerCase();
+    out.push(r);
+  }
+  return out;
+}

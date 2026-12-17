@@ -226,3 +226,37 @@ export const saveActivity = (a) => mutate("logbook.json", "activities", (l) => u
 export const deleteActivity = (id) => mutate("logbook.json", "activities", (l) => { const i = l.findIndex((x) => x.id === id); if (i >= 0) l.splice(i, 1); });
 export const saveIdea = (x) => mutate("ideas.json", "ideas", (l) => upsertIn(l, x));
 export const deleteIdea = (id) => mutate("ideas.json", "ideas", (l) => { const i = l.findIndex((x) => x.id === id); if (i >= 0) l.splice(i, 1); });
+
+// ------------------------------------------------------------------ crag route lists (routes.json, collected from theCrag)
+// { version, crags: { "<Location>": { url, fetched, aliases: {mySector: cragSector}, sectors: { "<Sector>": [{name, grade, style, pitches}] } } } }
+export const crags = { data: null };
+try { crags.data = JSON.parse(localStorage.getItem(isDemo ? "x" : "logbook.crags") || "null"); } catch {}
+export async function loadCrags() {
+  try {
+    const r = await backend.readJSON("routes.json");
+    if (r.data) { crags.data = r.data; if (!isDemo) try { localStorage.setItem("logbook.crags", JSON.stringify(r.data)); } catch {} }
+  } catch {}
+  return crags.data;
+}
+
+/** Save (replace) the route list of one sector, read-modify-write like the logbook. */
+export async function saveSectorRoutes(place, sector, routes) {
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const cur = await backend.readJSON("routes.json");
+    const doc = cur.data || { version: 1, crags: {} };
+    doc.crags = doc.crags || {};
+    const key = Object.keys(doc.crags).find((k) => k.toLowerCase() === place.toLowerCase()) || place;
+    const c = (doc.crags[key] = doc.crags[key] || { sectors: {} });
+    c.sectors = c.sectors || {};
+    const sk = Object.keys(c.sectors).find((k) => k.toLowerCase() === (sector || place).toLowerCase()) || sector || place;
+    c.dates = c.dates || {};
+    if (routes.length) { c.sectors[sk] = routes; c.dates[sk] = new Date().toISOString(); } else { delete c.sectors[sk]; delete c.dates[sk]; }
+    if (!Object.keys(c.sectors).length) delete doc.crags[key];
+    if (await backend.writeJSON("routes.json", doc, cur.etag)) {
+      crags.data = doc;
+      if (!isDemo) try { localStorage.setItem("logbook.crags", JSON.stringify(doc)); } catch {}
+      return sk;
+    }
+  }
+  throw new Error("The route lists changed elsewhere while saving — please try again.");
+}

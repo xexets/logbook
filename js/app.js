@@ -1,9 +1,9 @@
 import {
   KINDS, kindOf, kindImg, isCragDay, isClimbing, hasPitches, PITCH_STYLES, hasGrade, STYLES, newActivity, newIdea, yearOf, coverOf, titleOf, placeLine,
-  fmtKm, fmtM, fmtDur, fmtDate, summary, gradeScore, gradeLabel, topGrade, parseRoutes, esc, uuid,
+  fmtKm, fmtM, fmtDur, fmtDate, summary, gradeScore, gradeLabel, topGrade, parseRoutes, parseCragList, esc, uuid,
 } from "./model.js";
 import { parseGPX, gpxStats, profile, latlngs } from "./gpx.js";
-import { backend, isDemo, PROVIDERS, providerKey, chooseProvider, data, loadCached, refresh, saveActivity, deleteActivity, saveIdea, deleteIdea } from "./store.js";
+import { backend, isDemo, PROVIDERS, providerKey, chooseProvider, data, loadCached, refresh, saveActivity, deleteActivity, saveIdea, deleteIdea, crags, loadCrags, saveSectorRoutes } from "./store.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const main = $("#main"), sheet = $("#sheet");
@@ -24,10 +24,10 @@ async function boot() {
   $("#who").textContent = backend.user;
   if (loadCached()) route();
   else main.innerHTML = `<div class="empty">Loading your logbook…</div>`;
-  try { await refresh(); route(); }
+  try { await refresh(); route(); loadCrags(); }
   catch (e) { if (e.message !== "redirecting") toast(e.message); }
   document.addEventListener("visibilitychange", async () => {
-    if (document.visibilityState === "visible") { try { await refresh(); if (!sheet.open) route(); } catch {} }
+    if (document.visibilityState === "visible") { try { await refresh(); if (!sheet.open) route(); loadCrags(); } catch {} }
   });
 }
 
@@ -331,7 +331,13 @@ function renderEditor(isNew) {
       ${crag ? `
         <fieldset><legend>Routes</legend>
           <div id="routes">${(a.routes || []).map((r) => routeRow(r)).join("")}</div>
+          <datalist id="dl-routes">${routeOptions(a.place, a.sector)}</datalist>
           <button class="btn small" data-addroute>+ Add route</button>
+          <p class="hint" id="routes-note">${routesNote(a.place, a.sector)}</p>
+          <details id="crag-list"><summary>Route list for this sector, from theCrag</summary>
+            <p class="hint">Open the sector on theCrag (<a id="crag-link" target="_blank" rel="noopener" href="${cragSearchURL(a)}">search it</a>), select the routes from the first to the last, copy, and paste them here. Saving replaces this sector's list, so paste again whenever you want it up to date.</p>
+            <textarea id="crag-paste" rows="4" placeholder="6c★★ Malaka Sport 18m"></textarea>
+            <button class="btn small" data-cragsave>Save route list</button></details>
           <details><summary>Paste a list (one route per line, OneNote style)</summary>
             <textarea id="paste" rows="4" placeholder="6a+ - Slalom - da secondo"></textarea>
             <button class="btn small" data-paste>Add these routes</button></details>
@@ -369,7 +375,7 @@ function renderEditor(isNew) {
 }
 
 const routeRow = (r, i = 0, pitch = false) => `<div class="route${pitch ? " pitch" : ""}" data-id="${r.id}">
-  ${pitch ? `<span class="pn">P${i + 1}</span>` : ""}<input class="g" value="${esc(r.grade)}" placeholder="${pitch ? "5b" : "6a"}"><input class="n" value="${esc(r.name)}" placeholder="${pitch ? "Pitch notes" : "Route"}">
+  ${pitch ? `<span class="pn">P${i + 1}</span>` : ""}<input class="g" value="${esc(r.grade)}" placeholder="${pitch ? "5b" : "6a"}"><input class="n" value="${esc(r.name)}" placeholder="${pitch ? "Pitch notes" : "Route"}"${pitch ? "" : ` list="dl-routes" autocomplete="off"`}>
   <select class="s">${Object.entries(pitch ? PITCH_STYLES : STYLES).map(([k, v]) => opt(k, v, r.style)).join("")}</select>
   <button class="x" aria-label="Remove">✕</button></div>`;
 
@@ -422,6 +428,7 @@ function bindEditor(isNew) {
     readForm(); draft.routes.push(...parseRoutes($("#paste", s).value)); renderEditor(isNew);
   });
   s.querySelectorAll(".route .x").forEach((b) => (b.onclick = () => { b.closest(".route").remove(); }));
+  bindRouteSuggest(s);
   s.querySelector("[data-rmgpx]")?.addEventListener("click", () => { readForm(); delete draft.gpxFile; renderEditor(isNew); });
   s.querySelector("#gpx-in")?.addEventListener("change", (e) => importGPX(e.target.files[0], isNew));
   s.querySelector("#ph-in").onchange = (e) => addPhotos([...e.target.files], isNew);
@@ -435,6 +442,72 @@ function bindEditor(isNew) {
       renderEditor(isNew);
     };
   });
+}
+
+// ---- route lists collected from theCrag (routes.json): suggestions while typing a route name
+const normName = (x) => (x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+function cragFor(place) {
+  const c = crags.data?.crags; if (!c || !place) return null;
+  const n = normName(place);
+  for (const [k, v] of Object.entries(c)) if (normName(k) === n || (v.aliases || []).some((x) => normName(x) === n)) return { name: k, ...v };
+  return null;
+}
+function sectorRoutes(crag, sector) {
+  if (!crag || !sector) return null;
+  const n = normName(sector), alias = crag.sectorAliases?.[sector];
+  const keys = Object.keys(crag.sectors || {});
+  const k = (alias && keys.find((x) => x === alias)) || keys.find((x) => normName(x) === n) || keys.find((x) => normName(x).includes(n) || n.includes(normName(x)));
+  return k ? { key: k, routes: crag.sectors[k] } : null;
+}
+function routeList(place, sector) {
+  const crag = cragFor(place); if (!crag) return [];
+  const sec = sectorRoutes(crag, sector), out = [];
+  if (sec) out.push(...sec.routes.map((r) => ({ ...r, sector: sec.key })));
+  for (const [k, list] of Object.entries(crag.sectors || {})) if (!sec || k !== sec.key) out.push(...list.map((r) => ({ ...r, sector: k })));
+  return out;
+}
+function routeOptions(place, sector) {
+  const seen = new Set();
+  return routeList(place, sector).filter((r) => !seen.has(r.name) && seen.add(r.name)).slice(0, 1500)
+    .map((r) => `<option value="${esc(r.name)}" label="${esc([r.grade, r.sector].filter(Boolean).join(" · "))}"></option>`).join("");
+}
+const cragSearchURL = (a) => `https://www.thecrag.com/en/climbing/world/search?S=${encodeURIComponent([a.sector, a.place].filter(Boolean).join(" ") || "")}`;
+function routesNote(place, sector) {
+  const crag = cragFor(place); if (!crag) return place ? `No route list for ${esc(place)} yet.` : "";
+  const sec = sectorRoutes(crag, sector);
+  if (sec) { const d = crag.dates?.[sec.key]; return `${sec.routes.length} routes known at ${esc(sec.key)}${d ? ` (from theCrag, ${fmtDate(d)})` : ""} — start typing a name.`; }
+  return `${sector ? `No list for ${esc(sector)} yet; ` : ""}${routeList(place, "").length} routes known elsewhere at ${esc(crag.name)} — start typing a name.`;
+}
+function bindRouteSuggest(s) {
+  const f = s.querySelector("form"), dl = $("#dl-routes", s); if (!dl || !f) return;
+  const update = () => {
+    dl.innerHTML = routeOptions(f.elements.place.value, f.elements.sector?.value);
+    $("#routes-note", s).innerHTML = routesNote(f.elements.place.value, f.elements.sector?.value);
+    const ln = $("#crag-link", s); if (ln) ln.href = cragSearchURL({ place: f.elements.place.value, sector: f.elements.sector?.value });
+  };
+  $("[data-cragsave]", s)?.addEventListener("click", async (e) => {
+    e.preventDefault();
+    const place = f.elements.place.value.trim(), sector = f.elements.sector?.value.trim() || "";
+    if (!place) return toast("Fill in the location first");
+    const list = parseCragList($("#crag-paste", s).value);
+    if (!list.length) return toast("No routes found in that text — copy the list from the theCrag sector page");
+    const b = e.target; b.disabled = true;
+    try {
+      const sk = await saveSectorRoutes(place, sector, list);
+      $("#crag-paste", s).value = ""; $("#crag-list", s).open = false; update();
+      toast(`Saved ${list.length} routes for ${sk}`);
+    } catch (err) { toast(err.message); }
+    b.disabled = false;
+  });
+  f.elements.place.addEventListener("change", update);
+  f.elements.sector?.addEventListener("change", update);
+  s.querySelectorAll(".route:not(.pitch) .n").forEach((inp) => inp.addEventListener("change", () => {
+    const list = routeList(f.elements.place.value, f.elements.sector?.value);
+    const hit = list.find((r) => r.name === inp.value) || list.find((r) => normName(r.name) === normName(inp.value));
+    if (!hit) return;
+    inp.value = hit.name;
+    const g = inp.closest(".route").querySelector(".g"); if (!g.value) g.value = hit.grade || "";
+  }));
 }
 
 // ---- known crags and the position picker
@@ -532,6 +605,7 @@ function locateHere(obj, f, setPos) {
       if (f.elements.sector && !f.elements.sector.value && best.sector) f.elements.sector.value = best.sector;
       if (!f.elements.country.value && best.country) f.elements.country.value = best.country;
       const dl = $("#dl-sec", sheet); if (dl) dl.innerHTML = knownSectors(f.elements.place.value).map((x) => `<option value="${esc(x)}">`).join("");
+      const dlr = $("#dl-routes", sheet); if (dlr) { dlr.innerHTML = routeOptions(f.elements.place.value, f.elements.sector?.value); $("#routes-note", sheet).innerHTML = routesNote(f.elements.place.value, f.elements.sector?.value); }
       setPos(lat, lon, `Your current location — near ${placeLine(best)}. Edit if needed.`, 15);
       return;
     }
