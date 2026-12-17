@@ -7,7 +7,7 @@ import { backend, isDemo, PROVIDERS, providerKey, chooseProvider, data, loadCach
 
 const $ = (s, el = document) => el.querySelector(s);
 const main = $("#main"), sheet = $("#sheet");
-const ui = { year: "", kind: "", q: "", statsYear: "", area: "", season: "" };
+const ui = { year: "", kind: "", q: "", statsYear: "", area: "", season: "", cq: "" };
 let charts = [], maps = [];
 
 // ------------------------------------------------------------------ boot
@@ -76,17 +76,18 @@ function markSelected() {
 function route() {
   document.body.classList.remove("bare");
   const [, view = "log", id] = location.hash.split("/");
-  const tabView = ["log", "map", "stats", "ideas"].includes(view) ? view : (sessionStorage.getItem("tab") || "log");
-  if (["log", "map", "stats", "ideas"].includes(view)) sessionStorage.setItem("tab", view);
+  const tabView = ["log", "map", "stats", "crags", "ideas"].includes(view) ? view : view === "c" ? "crags" : (sessionStorage.getItem("tab") || "log");
+  if (["log", "map", "stats", "crags", "ideas"].includes(view)) sessionStorage.setItem("tab", view);
   document.querySelectorAll("#tabs a").forEach((a) => a.classList.toggle("on", a.dataset.tab === tabView));
   document.body.dataset.tab = tabView;
-  $("#pane-empty p").textContent = tabView === "ideas" ? "Select a trip idea" : "Select an outing";
-  if (!sheet.open || ["log", "map", "stats", "ideas"].includes(view)) renderTab(tabView);
+  $("#pane-empty p").textContent = tabView === "ideas" ? "Select a trip idea" : tabView === "crags" ? "Select a crag or sector" : "Select an outing";
+  if (!sheet.open || ["log", "map", "stats", "crags", "ideas"].includes(view)) renderTab(tabView);
   if (view === "a") openRecord(id);
   else if (view === "edit") openEditor(id);
   else if (view === "idea") openIdea(id);
   else if (view === "i") openIdeaRecord(id);
   else if (view === "settings") openSettings();
+  else if (view === "c") openCrag(id);
   else if (sheet.open) closeSheet(false);
   markSelected();
 }
@@ -99,8 +100,8 @@ function renderTab(tab) {
   cleanup();
   if (renderTab.last !== tab) window.scrollTo(0, 0);
   renderTab.last = tab;
-  ({ log: renderLog, map: renderMap, stats: renderStats, ideas: renderIdeas }[tab])();
-  $("#add").onclick = () => go(tab === "ideas" ? "#/idea/new" : "#/edit/new");
+  ({ log: renderLog, map: renderMap, stats: renderStats, ideas: renderIdeas, crags: renderCrags }[tab])();
+  $("#add").onclick = () => go(tab === "ideas" ? "#/idea/new" : tab === "crags" ? "#/c/new" : "#/edit/new");
 }
 
 // ------------------------------------------------------------------ helpers
@@ -442,6 +443,138 @@ function bindEditor(isNew) {
       renderEditor(isNew);
     };
   });
+}
+
+// ------------------------------------------------------------------ crags tab: locations, sectors and their route lists
+const cragHref = (loc, sec) => `#/c/${encodeURIComponent(loc)}&${encodeURIComponent(sec || "")}`;
+function cragIndex() {
+  const idx = new Map();
+  const locOf = (name, country) => {
+    const k = normName(name);
+    if (!idx.has(k)) idx.set(k, { name, country: country || "", outings: 0, sectors: new Map() });
+    const l = idx.get(k); if (!l.country && country) l.country = country; return l;
+  };
+  const secOf = (l, name) => {
+    const k = normName(name);
+    if (!l.sectors.has(k)) l.sectors.set(k, { name, outings: [], routes: null });
+    return l.sectors.get(k);
+  };
+  for (const a of data.activities) {
+    if (!(isCragDay(a.kind) || a.kind === "multipitch") || !a.place) continue;
+    const l = locOf(a.place, a.country); l.outings++;
+    secOf(l, a.sector || "").outings.push(a);
+  }
+  for (const [k, c] of Object.entries(crags.data?.crags || {})) {
+    const l = locOf(k, c.country);
+    for (const [sk, list] of Object.entries(c.sectors || {})) secOf(l, normName(sk) === normName(k) ? "" : sk).routes = list;
+  }
+  return idx;
+}
+function sectorList(loc, sec) {
+  const c = cragFor(loc); if (!c) return null;
+  const want = normName(sec || loc);
+  const k = Object.keys(c.sectors || {}).find((x) => normName(x) === want);
+  return k ? { key: k, routes: c.sectors[k], date: c.dates?.[k] } : null;
+}
+
+function renderCrags() {
+  const ql = (ui.cq || "").trim().toLowerCase();
+  const locs = [...cragIndex().values()]
+    .filter((l) => !ql || l.name.toLowerCase().includes(ql) || l.country.toLowerCase().includes(ql) || [...l.sectors.values()].some((s) => s.name.toLowerCase().includes(ql)))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  const nRoutes = (l) => [...l.sectors.values()].reduce((t, s) => t + (s.routes?.length || 0), 0);
+  main.innerHTML = `
+    <header class="bar"><h1>Crags</h1></header>
+    <div class="filters"><input type="search" id="c-q" placeholder="Search crags and sectors" value="${esc(ui.cq || "")}"></div>
+    ${locs.length ? "" : `<div class="empty">No crags yet — tap + to add one.</div>`}
+    ${locs.map((l) => {
+      const secs = [...l.sectors.values()].sort((a, b) => (a.name === "") - (b.name === "") || a.name.localeCompare(b.name));
+      return `<section><h2 class="yh"><span>${esc(l.name)}</span><small>${esc([l.country, l.outings ? `${l.outings} outing${l.outings > 1 ? "s" : ""}` : "", nRoutes(l) ? `${nRoutes(l)} routes` : ""].filter(Boolean).join(" · "))}</small></h2>
+      <ul class="list">${secs.map((sct) => `<li><a class="item" href="${cragHref(l.name, sct.name)}">
+        <span class="txt"><b>${sct.name ? esc(sct.name) : `<span class="dim">Whole crag / no sector</span>`}</b><small>${esc([sct.outings.length ? `${sct.outings.length} outing${sct.outings.length > 1 ? "s" : ""}` : "", sct.routes ? `${sct.routes.length} routes` : "no route list"].filter(Boolean).join(" · "))}</small></span>
+        <span class="cnt">›</span></a></li>`).join("")}</ul></section>`;
+    }).join("")}`;
+  const q = $("#c-q");
+  q.oninput = () => { ui.cq = q.value; const pos = q.selectionStart; renderCrags(); const n = $("#c-q"); n.focus(); n.setSelectionRange(pos, pos); markSelected(); };
+}
+
+let cragDraft = null;
+function openCrag(id) {
+  if (id === "new") return openNewCrag();
+  const [loc, sec] = (id || "").split("&").map((x) => decodeURIComponent(x || ""));
+  if (!loc) return go("#/crags");
+  const saved = sectorList(loc, sec);
+  if (!cragDraft || cragDraft.id !== id) cragDraft = { id, routes: structuredClone(saved?.routes || []) };
+  const outs = data.activities.filter((a) => isClimbing(a.kind) && normName(a.place) === normName(loc) && normName(a.sector || "") === normName(sec || ""));
+  const done = new Map();
+  for (const a of data.activities) if (normName(a.place) === normName(loc)) for (const r of a.routes || []) done.set(normName(r.name), (done.get(normName(r.name)) || 0) + 1);
+  const country = outs.find((a) => a.country)?.country || "";
+  const routes = cragDraft.routes;
+  openSheet(`
+    <div class="sheet-bar"><button class="link" data-back>‹ Crags</button><b>${esc(sec || loc)}</b><button class="link strong" data-csave>Save</button></div>
+    <div class="pad crag-hd">
+      <div class="kind dim">${sec ? esc(loc) + " › sector" : "Crag"}</div>
+      <h1>${esc(sec || loc)}</h1>
+      <p class="sub">${esc([country, outs.length ? `${outs.length} outing${outs.length > 1 ? "s" : ""}` : "no outings yet", saved?.date ? `route list from theCrag, ${fmtDate(saved.date)}` : ""].filter(Boolean).join(" · "))}</p>
+    </div>
+    <form class="form" onsubmit="return false" style="padding-top:0">
+      <fieldset><legend>Routes (${routes.length})</legend>
+        ${routes.length ? `<p class="hint">✓ marks routes you have logged here.</p>` : ""}
+        <div class="crag-routes">${routes.map((r, i) => `<div class="route" data-i="${i}">
+          <span class="done ${done.get(normName(r.name)) ? "" : "no"}" title="Logged ${done.get(normName(r.name)) || 0}×">✓${done.get(normName(r.name)) > 1 ? done.get(normName(r.name)) : ""}</span>
+          <input class="g" value="${esc(r.grade)}" placeholder="6a"><input class="n" value="${esc(r.name)}" placeholder="Route name">
+          <button class="x" aria-label="Remove">✕</button></div>`).join("")}</div>
+        <button class="btn small" data-cadd>+ Add route</button>
+        <details ${routes.length ? "" : "open"}><summary>Paste the route list from theCrag</summary>
+          <p class="hint">Open the sector on theCrag (<a target="_blank" rel="noopener" href="${cragSearchURL({ place: loc, sector: sec })}">search it</a>), select the routes from the first to the last, copy, and paste them here. This replaces the list above.</p>
+          <textarea id="crag-paste" rows="5" placeholder="6c★★ Malaka Sport 18m"></textarea>
+          <button class="btn small" data-cpaste>Use this list</button></details>
+      </fieldset>
+      ${outs.length ? `<fieldset><legend>Your outings here</legend><ul class="outs">${outs.map((a) => `<li><a href="#/a/${a.id}"><span>${esc(titleOf(a))}</span><small>${fmtDate(a.date)}</small></a></li>`).join("")}</ul></fieldset>` : ""}
+      ${saved ? `<button class="btn danger" data-cdel>Delete this route list</button>` : ""}
+    </form>`);
+  const s = sheet;
+  const readRows = () => { cragDraft.routes = [...s.querySelectorAll(".crag-routes .route")].map((row) => ({ ...routes[+row.dataset.i], grade: $(".g", row).value.trim(), name: $(".n", row).value.trim() })); };
+  s.querySelector("[data-back]").onclick = () => { cragDraft = null; go("#/crags"); };
+  s.querySelectorAll(".crag-routes .x").forEach((b) => (b.onclick = () => { readRows(); cragDraft.routes.splice(+b.closest(".route").dataset.i, 1); openCrag(id); }));
+  s.querySelector("[data-cadd]").onclick = () => { readRows(); cragDraft.routes.push({ name: "", grade: "" }); openCrag(id); const ins = sheet.querySelectorAll(".crag-routes .g"); ins[ins.length - 1]?.focus(); };
+  s.querySelector("[data-cpaste]").onclick = () => {
+    const list = parseCragList($("#crag-paste", s).value);
+    if (!list.length) return toast("No routes found in that text — copy the list from the theCrag sector page");
+    cragDraft.routes = list; openCrag(id); toast(`${list.length} routes read — tap Save to keep them`);
+  };
+  s.querySelector("[data-csave]").onclick = async (e) => {
+    readRows();
+    const list = cragDraft.routes.filter((r) => r.name);
+    e.target.disabled = true;
+    try { await saveSectorRoutes(loc, sec, list); cragDraft = null; toast(list.length ? `Saved ${list.length} routes` : "Route list removed"); renderTab("crags"); openCrag(id); markSelected(); }
+    catch (err) { toast(err.message); }
+    e.target.disabled = false;
+  };
+  s.querySelector("[data-cdel]")?.addEventListener("click", async () => {
+    if (!confirm(`Delete the route list of ${sec || loc}? Your outings are not touched.`)) return;
+    try { await saveSectorRoutes(loc, sec, []); cragDraft = null; toast("Route list deleted"); renderTab("crags"); go("#/crags"); } catch (err) { toast(err.message); }
+  });
+}
+
+function openNewCrag() {
+  openSheet(`
+    <div class="sheet-bar"><button class="link" data-back>Cancel</button><b>New crag or sector</b><button class="link strong" data-next>Next</button></div>
+    <form class="form" onsubmit="return false">
+      <label>Location<input name="place" placeholder="e.g. Napoleonica" list="dl-loc" autocomplete="off"></label>
+      <label>Sector<input name="sector" placeholder="leave empty for the whole crag" list="dl-sec" autocomplete="off"></label>
+      <datalist id="dl-loc">${[...cragIndex().values()].map((l) => `<option value="${esc(l.name)}">`).join("")}</datalist>
+      <datalist id="dl-sec"></datalist>
+      <p class="hint">Next you can paste its route list from theCrag or type the routes in.</p>
+    </form>`);
+  const f = sheet.querySelector("form");
+  f.elements.place.onchange = () => { $("#dl-sec", sheet).innerHTML = knownSectors(f.elements.place.value).map((x) => `<option value="${esc(x)}">`).join(""); };
+  sheet.querySelector("[data-back]").onclick = () => go("#/crags");
+  sheet.querySelector("[data-next]").onclick = () => {
+    const loc = f.elements.place.value.trim(); if (!loc) return toast("Fill in the location");
+    cragDraft = null; location.replace(cragHref(loc, f.elements.sector.value.trim()));
+  };
+  setTimeout(() => f.elements.place.focus(), 50);
 }
 
 // ---- route lists collected from theCrag (routes.json): suggestions while typing a route name
