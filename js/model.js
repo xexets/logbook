@@ -194,3 +194,25 @@ export function parseCragList(text) {
   }
   return out;
 }
+
+// ---- sectors: an outing can cover several sectors of one location.
+// `sectors` (array) is canonical when there is more than one; `sector` always holds them joined, for older readers.
+export const normName = (x) => (x || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, "");
+export const sectorsOf = (a) => (a.sectors?.length ? a.sectors : a.sector ? [a.sector] : []);
+export function setSectors(a, list) {
+  const seen = new Set();
+  const l = list.map((x) => (x || "").trim()).filter((x) => x && !seen.has(normName(x)) && seen.add(normName(x)));
+  if (l.length > 1) a.sectors = l; else delete a.sectors;
+  if (l.length) a.sector = l.join(", "); else delete a.sector;
+}
+/** Multipitch: consecutive pitches of the same route form a group. */
+export function pitchGroups(a) {
+  const out = [];
+  for (const r of a.routes || []) {
+    const key = r._g != null ? "g" + r._g : (r.route || "") + "\u0001" + (r.sector || "");
+    const last = out[out.length - 1];
+    if (last && last.key === key) last.pitches.push(r);
+    else out.push({ key, route: r.route || "", sector: r.sector || "", pitches: [r] });
+  }
+  return out;
+}

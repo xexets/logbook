@@ -239,24 +239,46 @@ export async function loadCrags() {
   return crags.data;
 }
 
-/** Save (replace) the route list of one sector, read-modify-write like the logbook. */
-export async function saveSectorRoutes(place, sector, routes) {
+/** Read-modify-write routes.json (crag route lists, notes and files). */
+export async function mutateCrags(fn) {
   for (let attempt = 0; attempt < 4; attempt++) {
     const cur = await backend.readJSON("routes.json");
     const doc = cur.data || { version: 1, crags: {} };
     doc.crags = doc.crags || {};
-    const key = Object.keys(doc.crags).find((k) => k.toLowerCase() === place.toLowerCase()) || place;
-    const c = (doc.crags[key] = doc.crags[key] || { sectors: {} });
-    c.sectors = c.sectors || {};
-    const sk = Object.keys(c.sectors).find((k) => k.toLowerCase() === (sector || place).toLowerCase()) || sector || place;
-    c.dates = c.dates || {};
-    if (routes.length) { c.sectors[sk] = routes; c.dates[sk] = new Date().toISOString(); } else { delete c.sectors[sk]; delete c.dates[sk]; }
-    if (!Object.keys(c.sectors).length) delete doc.crags[key];
+    fn(doc);
+    for (const [k, c] of Object.entries(doc.crags)) {
+      for (const f of ["sectors", "dates", "info"]) if (c[f] && !Object.keys(c[f]).length) delete c[f];
+      if (!c.sectors && !c.info) delete doc.crags[k];
+    }
     if (await backend.writeJSON("routes.json", doc, cur.etag)) {
       crags.data = doc;
       if (!isDemo) try { localStorage.setItem("logbook.crags", JSON.stringify(doc)); } catch {}
-      return sk;
+      return doc;
     }
   }
   throw new Error("The route lists changed elsewhere while saving — please try again.");
 }
+const findKey = (obj, name) => Object.keys(obj || {}).find((k) => k.toLowerCase() === (name || "").toLowerCase());
+export function cragEntry(doc, place, create = true) {
+  const k = findKey(doc.crags, place) || place;
+  if (!doc.crags[k] && !create) return null;
+  const c = (doc.crags[k] = doc.crags[k] || {});
+  c.sectors = c.sectors || {}; c.dates = c.dates || {}; c.info = c.info || {};
+  return { key: k, c };
+}
+/** Key of a sector inside a crag entry; the whole crag uses the crag's own name. */
+export const sectorKey = (c, crKey, sector) => findKey({ ...c.sectors, ...c.info }, sector || crKey) || sector || crKey;
+
+/** Save (replace) the route list of one sector. */
+export async function saveSectorRoutes(place, sector, routes) {
+  let sk;
+  await mutateCrags((doc) => {
+    const { key, c } = cragEntry(doc, place);
+    sk = sectorKey(c, key, sector);
+    if (routes.length) { c.sectors[sk] = routes; c.dates[sk] = new Date().toISOString(); } else { delete c.sectors[sk]; delete c.dates[sk]; }
+  });
+  return sk;
+}
+
+/** Change many outings at once (renaming a crag or sector). */
+export const updateActivities = (fn) => mutate("logbook.json", "activities", (l) => l.forEach(fn));

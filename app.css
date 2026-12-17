@@ -269,3 +269,21 @@ em.warn { font-style: normal; color: #d97706; }
 .outs a small { color: var(--dim); white-space: nowrap; }
 .item .cnt { margin-left: auto; color: var(--dim); font-size: 13px; white-space: nowrap; }
 #tabs a { min-width: 0; }
+
+/* route groups (several sectors, multipitch routes) */
+.rgroup { display: grid; gap: 6px; }
+.rgroup + .rgroup { border-top: 1px solid var(--line); padding-top: 10px; margin-top: 4px; }
+.rgh { margin: 0; font-size: 14px; color: var(--accent); }
+.rhead { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
+.rhead .rn { font-weight: 600; }
+.rhead select { width: auto; max-width: 150px; }
+.rgroup > .btn.small { justify-self: start; }
+.routes tr.grp td { background: color-mix(in srgb, var(--accent) 10%, transparent); font-weight: 600; font-size: 14px; }
+.link.left { justify-self: start; font-size: 14px; padding: 0; }
+.sec-x { margin-top: -4px; display: grid; grid-template-columns: minmax(0, 1fr) 30px; gap: 6px; }
+.sec-x .x { flex: none; border: 0; background: none; color: var(--dim); font-size: 16px; width: 30px; }
+.crag-link { color: inherit; text-decoration: none; }
+.grid .ph.file { display: grid; place-items: center; cursor: pointer; }
+.grid .ph .fname { display: grid; justify-items: center; gap: 4px; font-size: 28px; padding: 6px; text-align: center; }
+.grid .ph .fname small { font-size: 11px; color: var(--dim); overflow-wrap: anywhere; line-height: 1.2; max-height: 3.6em; overflow: hidden; }
+.crag-hd .links { margin-top: 4px; }
