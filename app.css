@@ -80,7 +80,7 @@ dialog#sheet::backdrop { background: rgba(0,0,0,.35); }
 .link.strong { font-weight: 600; }
 .link:disabled { opacity: .5; }
 .pad { padding: 16px; }
-.cover { height: 240px; background: var(--field); }
+.cover { height: 240px; background: var(--field); display: block; width: 100%; border: 0; padding: 0; cursor: zoom-in; }
 .cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .kind { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; margin-bottom: 4px; }
 .sub { color: var(--dim); margin: 4px 0 14px; }
@@ -174,6 +174,10 @@ dialog.viewer img { width: 100%; height: 100%; object-fit: contain; display: blo
 dialog.viewer.zoom img { height: auto; max-width: none; max-height: none; object-fit: unset; cursor: zoom-out; }
 dialog.viewer .close { position: absolute; top: calc(12px + var(--safe-t)); right: 12px; width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(255,255,255,.2); color: #fff; font-size: 18px; }
 dialog.viewer .px { position: absolute; top: calc(18px + var(--safe-t)); left: 14px; color: rgba(255,255,255,.75); font-size: 12px; text-shadow: 0 1px 2px #000; }
+dialog.viewer .nav { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 64px; border: 0; border-radius: 10px; background: rgba(0,0,0,.35); color: #fff; font-size: 34px; line-height: 1; cursor: pointer; }
+dialog.viewer .nav.prev { left: calc(8px + env(safe-area-inset-left)); }
+dialog.viewer .nav.next { right: calc(8px + env(safe-area-inset-right)); }
+dialog.viewer.zoom .nav { opacity: .35; }
 dialog.viewer .full { position: absolute; bottom: calc(20px + var(--safe-b)); left: 50%; transform: translateX(-50%); }
 
 .review { background: color-mix(in srgb, #f5b400 16%, var(--card)); border-radius: 14px; padding: 12px; margin-bottom: 14px; display: grid; gap: 6px; }

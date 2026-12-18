@@ -127,7 +127,14 @@ const io = new IntersectionObserver((entries) => {
     if (!e.isIntersecting) continue;
     io.unobserve(e.target);
     const el = e.target;
-    backend.thumb(el.dataset.thumb, el.dataset.size || "medium").then((u) => { if (u) { el.src = u; el.classList.add("ok"); } });
+    backend.thumb(el.dataset.thumb, el.dataset.size || "medium").then((u) => {
+      if (u) { el.src = u; el.classList.add("ok"); }
+      // banners: swap the preview for the full-resolution photo once it has downloaded
+      if (el.dataset.full) backend.downloadURL(el.dataset.thumb).then((f) => {
+        if (!f || f === u) return;
+        const img = new Image(); img.onload = () => { el.src = f; el.classList.add("ok"); }; img.src = f;
+      }).catch(() => {});
+    });
   }
 }, { rootMargin: "300px" });
 const hydrate = (root) => root.querySelectorAll("img[data-thumb]").forEach((i) => io.observe(i));
@@ -190,7 +197,7 @@ async function openRecord(id) {
   ].filter(([, v]) => v);
   openSheet(`
     <div class="sheet-bar"><button class="link" data-back>‹ Back</button><a class="link" href="#/edit/${a.id}">Edit</a></div>
-    ${c ? `<div class="cover"><img data-thumb="${esc(c)}" data-size="large" alt=""></div>` : ""}
+    ${c ? `<button class="cover" data-photo="${esc(c)}"><img data-thumb="${esc(c)}" data-size="large" data-full="1" alt=""></button>` : ""}
     <div class="pad">
       <div class="kind" style="color:${kindOf(a.kind).color}">${kindImg(a.kind, "kimg-s")} ${esc(kindOf(a.kind).label)}</div>
       <h1>${esc(titleOf(a))}</h1>
@@ -203,11 +210,11 @@ async function openRecord(id) {
       ${a.routes?.length ? recordRoutes(a) : ""}
       ${a.partners ? `<p><small class="dim">Partners</small><br>${esc(a.partners)}</p>` : ""}
       ${a.notes ? `<div class="notes">${linkify(a.notes)}</div>` : ""}
-      ${a.photos?.length ? `<div class="grid">${a.photos.map((p) => `<button class="ph" data-photo="${esc(p)}"><img data-thumb="${esc(p)}" alt=""></button>`).join("")}</div>` : ""}
+      ${a.photos?.length ? `<div class="grid">${a.photos.map((p) => `<button class="ph" data-photo="${esc(p)}"><img data-thumb="${esc(p)}" data-size="large" alt=""></button>`).join("")}</div>` : ""}
     </div>`);
   hydrate(sheet);
   sheet.querySelector("[data-back]").onclick = back;
-  sheet.querySelectorAll("[data-photo]").forEach((b) => (b.onclick = () => openPhoto(b.dataset.photo)));
+  sheet.querySelectorAll("[data-photo]").forEach((b) => (b.onclick = () => openPhoto(b.dataset.photo, a.photos?.length ? a.photos : [b.dataset.photo])));
   if ($("#dl", sheet)) $("#dl", sheet).onclick = async () => {
     const u = await backend.downloadURL(a.gpxFile);
     if (u) { const l = document.createElement("a"); l.href = u; l.download = a.gpxFile.split("/").pop(); l.target = "_blank"; l.click(); }
@@ -238,28 +245,49 @@ function recordRoutes(a) {
   return `<h3>Routes</h3><table class="routes">${a.routes.map(row).join("")}</table>`;
 }
 
-async function openPhoto(path) {
-  // show the quick preview straight away, then swap in the full-resolution original
-  const u = (await backend.thumb(path, "large")) || (await backend.downloadURL(path));
+/** Full-screen photo viewer; with a list it browses them (arrows, swipe, ← → keys). */
+async function openPhoto(path, list = [path]) {
+  let i = Math.max(0, list.indexOf(path)), token = 0;
   const v = document.createElement("dialog");
   v.className = "viewer";
-  v.innerHTML = `<div class="vwrap"><img src="${esc(u)}" alt=""></div><button class="close" aria-label="Close">✕</button>
+  v.innerHTML = `<div class="vwrap"><img alt=""></div><button class="close" aria-label="Close">✕</button>
+    ${list.length > 1 ? `<button class="nav prev" aria-label="Previous photo">‹</button><button class="nav next" aria-label="Next photo">›</button>` : ""}
     <button class="btn small full" aria-label="Open original">Original</button><span class="px"></span>`;
   document.body.append(v); v.showModal();
-  const shown = v.querySelector(".vwrap img"), px = () => { if (shown.naturalWidth) v.querySelector(".px").textContent = `${shown.naturalWidth} × ${shown.naturalHeight} px`; };
-  shown.addEventListener("load", px); px();
-  backend.downloadURL(path).then((full) => {
-    if (!full || full === u) return;
+  const shown = v.querySelector(".vwrap img"), pxEl = v.querySelector(".px");
+  const px = () => { if (shown.naturalWidth) pxEl.textContent = `${list.length > 1 ? `${i + 1} / ${list.length} · ` : ""}${shown.naturalWidth} × ${shown.naturalHeight} px`; };
+  shown.addEventListener("load", px);
+  const z = zoomable(v, v.querySelector(".vwrap"), shown);
+  async function show(n) {
+    i = (n + list.length) % list.length; const t = ++token, p = list[i];
+    z.reset(); pxEl.textContent = list.length > 1 ? `${i + 1} / ${list.length}` : "";
+    // the quick preview straight away, then the full-resolution original
+    const u = (await backend.thumb(p, "large")) || (await backend.downloadURL(p));
+    if (t !== token) return;
+    shown.src = u || "";
+    const full = await backend.downloadURL(p).catch(() => null);
+    if (!full || full === u || t !== token) return;
     const img = new Image();
-    img.onload = () => { const el = v.querySelector(".vwrap img"); if (el) el.src = full; };
+    img.onload = () => { if (t === token) shown.src = full; };
     img.src = full;
-  }).catch(() => {});
-  zoomable(v, v.querySelector(".vwrap"), v.querySelector(".vwrap img"));
-  v.querySelector(".close").onclick = () => { v.close(); v.remove(); };
+    // warm up the neighbours so browsing is quick
+    if (list.length > 1) [list[(i + 1) % list.length], list[(i - 1 + list.length) % list.length]].forEach((q) => backend.thumb(q, "large"));
+  }
+  const close = () => { document.removeEventListener("keydown", key); v.close(); v.remove(); };
+  const key = (e) => { if (e.key === "ArrowRight") show(i + 1); else if (e.key === "ArrowLeft") show(i - 1); };
+  if (list.length > 1) {
+    document.addEventListener("keydown", key);
+    v.querySelector(".prev").onclick = () => show(i - 1);
+    v.querySelector(".next").onclick = () => show(i + 1);
+    z.onSwipe = (dir) => show(i + dir);
+  }
+  v.addEventListener("cancel", close);
+  v.querySelector(".close").onclick = close;
   v.querySelector(".full").onclick = () => {
     const w = window.open("", "_blank");   // open now, so the browser doesn't block it as a pop-up
-    openFile(path, w);
+    openFile(list[i], w);
   };
+  show(i);
 }
 
 /** Show a stored file (original photo, PDF) in a tab opened beforehand by the click. */
@@ -273,7 +301,8 @@ async function openFile(path, w) {
 
 /** Pinch (touch), ctrl/trackpad wheel and tap to zoom an image inside a scrolling wrapper. */
 function zoomable(v, wrap, im) {
-  let s = 1, pinch = null, moved = false;
+  let s = 1, pinch = null, moved = false, start = null;
+  const api = { reset: () => { s = 1; v.classList.remove("zoom"); im.style.width = ""; }, onSwipe: null };
   const fitW = () => Math.min(wrap.clientWidth, wrap.clientHeight * (im.naturalWidth || 1) / (im.naturalHeight || 1));
   const at = (x, y) => { const r = wrap.getBoundingClientRect(); return [x - r.left, y - r.top]; };
   function setScale(ns, cx = wrap.clientWidth / 2, cy = wrap.clientHeight / 2) {
@@ -285,8 +314,8 @@ function zoomable(v, wrap, im) {
   }
   const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
   wrap.addEventListener("touchstart", (e) => {
-    if (e.touches.length === 2) { e.preventDefault(); pinch = { d: dist(e.touches), s }; moved = true; }
-    else moved = false;
+    if (e.touches.length === 2) { e.preventDefault(); pinch = { d: dist(e.touches), s }; moved = true; start = null; }
+    else { moved = false; start = { x: e.touches[0].clientX, y: e.touches[0].clientY }; }
   }, { passive: false });
   wrap.addEventListener("touchmove", (e) => {
     if (pinch && e.touches.length === 2) {
@@ -295,7 +324,16 @@ function zoomable(v, wrap, im) {
       setScale(pinch.s * dist(t) / pinch.d, cx, cy);
     } else moved = true;
   }, { passive: false });
-  wrap.addEventListener("touchend", (e) => { if (e.touches.length < 2) pinch = null; });
+  wrap.addEventListener("touchend", (e) => {
+    if (e.touches.length < 2) pinch = null;
+    // one-finger horizontal swipe on an unzoomed photo: next / previous
+    const t = e.changedTouches[0];
+    if (start && s <= 1.01 && api.onSwipe && t && !e.touches.length) {
+      const dx = t.clientX - start.x, dy = t.clientY - start.y;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > 1.5 * Math.abs(dy)) api.onSwipe(dx < 0 ? 1 : -1);
+    }
+    start = null;
+  });
   wrap.addEventListener("wheel", (e) => {
     if (!e.ctrlKey) return;   // trackpad pinch / ctrl+scroll
     e.preventDefault();
@@ -307,6 +345,7 @@ function zoomable(v, wrap, im) {
     const [cx, cy] = at(e.clientX, e.clientY);
     setScale(s > 1.01 ? 1 : 3, cx, cy);
   };
+  return api;
 }
 
 const linkify = (t) => esc(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
@@ -1332,7 +1371,7 @@ function openIdeaRecord(id) {
   const hasMap = i.gpxFile || i.latitude != null;
   openSheet(`
     <div class="sheet-bar"><button class="link" data-back>‹ Back</button><a class="link" href="#/idea/${i.id}">Edit</a></div>
-    ${cover ? `<div class="cover"><img data-thumb="${esc(cover)}" data-size="large" alt=""></div>` : ""}
+    ${cover ? `<button class="cover" data-photo="${esc(cover)}"><img data-thumb="${esc(cover)}" data-size="large" data-full="1" alt=""></button>` : ""}
     <div class="pad">
       <div class="kind" style="color:${k.color}">${kindImg(i.kind, "kimg-s")} ${esc(k.label)}</div>
       <h1>${esc(i.title)}</h1>
@@ -1344,12 +1383,12 @@ function openIdeaRecord(id) {
         <div class="row gpx"><span>〰︎ ${esc(i.gpxFile.split("/").pop())}</span><button class="btn small" id="idea-dl">Download GPX</button></div>` : ""}
       ${links.length ? `<h3>Links</h3><div class="links">${links.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">↗ ${esc(new URL(u).hostname)}</a>`).join("")}</div>` : ""}
       ${i.notes ? `<div class="notes">${linkify(i.notes)}</div>` : ""}
-      ${i.photos?.length ? `<div class="grid">${i.photos.map((p) => `<button class="ph" data-photo="${esc(p)}"><img data-thumb="${esc(p)}" alt=""></button>`).join("")}</div>` : ""}
+      ${i.photos?.length ? `<div class="grid">${i.photos.map((p) => `<button class="ph" data-photo="${esc(p)}"><img data-thumb="${esc(p)}" data-size="large" alt=""></button>`).join("")}</div>` : ""}
       ${!hasMap && !i.notes && !links.length && !i.photos?.length ? `<p class="hint">Nothing added yet — tap Edit to add notes, links, pictures, a GPX track or a map position.</p>` : ""}
     </div>`);
   hydrate(sheet);
   sheet.querySelector("[data-back]").onclick = back;
-  sheet.querySelectorAll("[data-photo]").forEach((b) => (b.onclick = () => openPhoto(b.dataset.photo)));
+  sheet.querySelectorAll("[data-photo]").forEach((b) => (b.onclick = () => openPhoto(b.dataset.photo, i.photos?.length ? i.photos : [b.dataset.photo])));
   $("#idea-done", sheet).onclick = () => { sessionStorage.setItem("fromIdea", i.id); draft = null; location.replace("#/edit/new"); };
   $("#idea-dl", sheet)?.addEventListener("click", async () => {
     const u = await backend.downloadURL(i.gpxFile);
