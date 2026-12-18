@@ -655,7 +655,8 @@ function bindEditor(isNew) {
 
 // ------------------------------------------------------------------ crags tab: locations, sectors, route lists, notes and files
 const cragHref = (loc, sec) => `#/c/${encodeURIComponent(loc)}&${encodeURIComponent(sec || "")}`;
-const isCragOuting = (a) => (isCragDay(a.kind) || a.kind === "multipitch") && a.place;
+// crag days and multipitch; mountaineering too when it names a sector (an alpine route on a crag, e.g. Vipava / Sv. Nikolaj)
+const isCragOuting = (a) => (isCragDay(a.kind) || a.kind === "multipitch" || (a.kind === "mountaineering" && sectorsOf(a).length)) && a.place;
 function cragIndex() {
   const idx = new Map();
   const locOf = (name, country) => {
@@ -861,7 +862,7 @@ function openCrag(id) {
         if (list.length) { c.sectors[sk] = list; const d = D.pasted ? new Date().toISOString() : saved.date; if (d) c.dates[sk] = d; else delete c.dates[sk]; }
         else { delete c.sectors[sk]; delete c.dates[sk]; }
         const info = { ...(D.notes.trim() ? { notes: D.notes.trim() } : {}), ...(D.files.length ? { files: D.files } : {}) };
-        if (Object.keys(info).length) c.info[sk] = info; else delete c.info[sk];
+        c.info[sk] = info;   // kept even when empty, so a crag added by hand stays listed
       });
       cragDraft = null; toast("Saved");
       const nh = cragHref(newLoc, newSec);
