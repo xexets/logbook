@@ -12,7 +12,7 @@ html, body { margin: 0; background: var(--bg); color: var(--ink);
   font: 16px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
 body { padding-top: var(--safe-t); }
 a { color: var(--accent); }
-main { padding-bottom: calc(var(--tabs-h) + var(--safe-b) + 16px); max-width: 760px; margin: 0 auto; }
+main { padding-bottom: calc(var(--tabs-h) + var(--safe-b) + 84px); max-width: 760px; margin: 0 auto; }
 body.bare #tabs { display: none; }
 h1 { font-size: 28px; margin: 0; letter-spacing: -.02em; }
 .dim { color: var(--dim); }
@@ -66,8 +66,10 @@ section { margin-top: 10px; }
 #tabs a span { font-size: 21px; filter: grayscale(1); opacity: .7; }
 #tabs a.on { color: var(--accent); }
 #tabs a.on span { filter: none; opacity: 1; }
-#add { width: 50px; height: 50px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; font-size: 30px; line-height: 1;
-  box-shadow: 0 4px 14px rgba(0,0,0,.2); margin-top: -18px; }
+/* phone: five equal tabs, and + floats just above the bar on the right */
+#add { position: absolute; right: calc(16px + env(safe-area-inset-right)); bottom: calc(100% + 14px);
+  width: 56px; height: 56px; border-radius: 50%; border: 0; background: var(--accent); color: #fff; font-size: 32px; line-height: 1;
+  box-shadow: 0 4px 14px rgba(0,0,0,.25); }
 
 /* sheet (record / editors) */
 dialog#sheet { width: 100%; max-width: 760px; height: 100%; max-height: 100%; margin: 0 auto; padding: 0; border: 0;
@@ -227,7 +229,7 @@ em.warn { font-style: normal; color: #d97706; }
   #tabs a { flex: none; display: flex; align-items: center; gap: 10px; font-size: 15px; padding: 9px 12px; border-radius: 9px; color: var(--ink); }
   #tabs a span { font-size: 18px; }
   #tabs a.on { background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); font-weight: 600; }
-  #add { order: -1; width: auto; height: 40px; border-radius: 10px; margin: 0 0 14px; font-size: 16px; display: flex; align-items: center;
+  #add { position: static; order: -1; width: auto; height: 40px; border-radius: 10px; margin: 0 0 14px; font-size: 16px; display: flex; align-items: center;
     justify-content: center; gap: 6px; box-shadow: none; }
   #add b { font-size: 22px; font-weight: 500; }
   #add em { display: inline; font-weight: 600; }
