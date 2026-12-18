@@ -298,3 +298,12 @@ em.warn { font-style: normal; color: #d97706; }
 .grid .ph.whole { aspect-ratio: 4 / 3; background: #fff; }
 .grid .ph.whole img { object-fit: contain; }
 .grid .ph.whole.file { background: var(--field); }
+
+/* offline */
+.offline-row { display: flex; gap: 10px; align-items: flex-start; margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--card); cursor: pointer; }
+.offline-row input { -webkit-appearance: checkbox; appearance: auto; width: 20px; height: 20px; min-width: 20px; margin: 2px 0 0; padding: 0; border: 0; background: none; flex: none; accent-color: #2e7d32; }
+.offline-row span { display: flex; flex-direction: column; gap: 2px; }
+.offline-row small { color: var(--dim, #888); }
+.review.queued { background: color-mix(in srgb, #4a7fd8 16%, var(--card)); }
+#offline-box .item { display: flex; align-items: center; gap: 10px; }
+#offline-box .item .txt { flex: 1; min-width: 0; }

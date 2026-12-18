@@ -201,6 +201,7 @@ export class GoogleDrive {
   /** Google gives browser apps 1-hour tokens: when it runs out, a quick redirect fetches a new one. */
   async token() {
     if (Date.now() < +(localStorage.getItem("gd.expires") || 0)) return localStorage.getItem("gd.token");
+    if (!navigator.onLine) throw new Error("offline");   // keep the page (and the outbox) instead of redirecting
     this.signIn(true);
     throw new Error("redirecting");
   }

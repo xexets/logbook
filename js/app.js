@@ -3,7 +3,9 @@ import {
   fmtKm, fmtM, fmtDur, fmtDate, summary, gradeScore, gradeLabel, topGrade, parseRoutes, parseCragList, esc, uuid, normName, sectorsOf, setSectors, pitchGroups,
 } from "./model.js";
 import { parseGPX, gpxStats, profile, latlngs } from "./gpx.js";
-import { backend, isDemo, PROVIDERS, providerKey, chooseProvider, data, loadCached, refresh, saveActivity, deleteActivity, saveIdea, deleteIdea, crags, loadCrags, saveSectorRoutes, mutateCrags, cragEntry, sectorKey, updateActivities } from "./store.js";
+import { backend, isDemo, PROVIDERS, providerKey, chooseProvider, data, loadCached, refresh, saveActivity, deleteActivity, saveIdea, deleteIdea, crags, loadCrags, saveSectorRoutes, mutateCrags, cragEntry, sectorKey, updateActivities,
+  queueActivity, syncOutbox, isOfflineError, keepCragOffline, dropCragOffline, offlineKey } from "./store.js";
+import { outbox, setOutbox, isQueued, offlineCrags, releaseFile, usage } from "./local.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const main = $("#main"), sheet = $("#sheet");
@@ -24,11 +26,29 @@ async function boot() {
   $("#who").textContent = backend.user;
   if (loadCached()) route();
   else main.innerHTML = `<div class="empty">Loading your logbook…</div>`;
-  try { await refresh(); route(); loadCrags().then(cragsArrived); }
-  catch (e) { if (e.message !== "redirecting") toast(e.message); }
+  try { await refresh(); route(); loadCrags().then(cragsArrived).then(refreshOffline); }
+  catch (e) { if (e.message !== "redirecting") toast(isOfflineError(e) ? "Offline — showing the copy on this device" : e.message); }
+  sendOutbox();
   document.addEventListener("visibilitychange", async () => {
-    if (document.visibilityState === "visible") { try { await refresh(); if (!sheet.open) route(); loadCrags().then(cragsArrived); } catch {} }
+    if (document.visibilityState === "visible") { try { await sendOutbox(); await refresh(); if (!sheet.open) route(); loadCrags().then(cragsArrived).then(refreshOffline); } catch {} }
   });
+  addEventListener("online", () => sendOutbox());
+}
+
+/** Upload outings saved without a connection; tell the user when they've gone up. */
+async function sendOutbox() {
+  if (!outbox().length || !navigator.onLine) return;
+  const n = await syncOutbox().catch(() => 0);
+  if (n) { toast(`${n} outing${n > 1 ? "s" : ""} saved offline ${n > 1 ? "are" : "is"} now uploaded`); if (!sheet.open) route(); }
+}
+
+/** Crags kept offline: fetch any new topos added since (only when online). */
+async function refreshOffline() {
+  if (!navigator.onLine) return;
+  for (const e of Object.values(offlineCrags())) {
+    const files = cragFiles(e.loc, e.sec);
+    if (files.join() !== e.files.join()) await keepCragOffline(e.loc, e.sec, files).catch(() => {});
+  }
 }
 
 function showSetup() {
@@ -163,7 +183,7 @@ function renderLog() {
 }
 function row(a) {
   const k = kindOf(a.kind), n = a.photos?.length || 0;
-  const marks = (n ? ` <span class="mk">📷${n > 1 ? n : ""}</span>` : "") + (a.gpxFile ? ' <span class="mk">〰︎</span>' : "") + (a.review ? ' <em class="warn">⚠︎</em>' : "");
+  const marks = (n ? ` <span class="mk">📷${n > 1 ? n : ""}</span>` : "") + (a.gpxFile ? ' <span class="mk">〰︎</span>' : "") + (a.review ? ' <em class="warn">⚠︎</em>' : "") + (isQueued(a.id) ? ' <em class="warn" title="Saved on this device, waiting to upload">⏳</em>' : "");
   const third = [placeLine(a), summary(a)].filter(Boolean).join(" · ");
   return `<li><a href="#/a/${a.id}" class="item">
     <span class="thumb">${kindImg(a.kind)}</span>
@@ -202,6 +222,7 @@ async function openRecord(id) {
       <div class="kind" style="color:${kindOf(a.kind).color}">${kindImg(a.kind, "kimg-s")} ${esc(kindOf(a.kind).label)}</div>
       <h1>${esc(titleOf(a))}</h1>
       <p class="sub">${esc([fmtDate(a.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }), placeLine(a)].filter(Boolean).join(" · "))}</p>
+      ${isQueued(a.id) ? `<div class="review queued"><b>⏳ Waiting to upload</b><span>Saved on this device. It goes up to your storage next time the app is open with a connection.</span></div>` : ""}
       ${a.review ? `<div class="review"><b>⚠︎ To review</b><span>${esc(a.review)}</span><div class="row"><a class="btn small" href="#/edit/${a.id}">Fix it</a><button class="btn small primary" id="reviewed">Looks right</button></div></div>` : ""}
       ${facts.length ? `<div class="facts">${facts.map(([k, v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join("")}</div>` : ""}
       ${a.gpxFile || a.latitude != null ? `<div class="map" id="rec-map"></div>` : ""}
@@ -587,7 +608,14 @@ function bindEditor(isNew) {
   s.querySelector("[data-save]").onclick = () => saveDraft(isNew);
   s.querySelector("[data-delete]")?.addEventListener("click", async () => {
     if (!confirm("Delete this outing? Its GPX and photos stay in OneDrive.")) return;
-    await deleteActivity(draft.id); draft = null; toast("Deleted"); go("#/log");
+    const q = outbox().find((e) => e.id === draft.id);
+    if (q) {   // never uploaded? just drop it from the device
+      setOutbox(outbox().filter((e) => e.id !== draft.id)); for (const f of q.files) await releaseFile(f.path, "outbox");
+      data.activities = data.activities.filter((x) => x.id !== draft.id);
+    }
+    try { await deleteActivity(draft.id); }
+    catch (e) { if (!q) return toast(isOfflineError(e) ? "Deleting needs a connection — try again when online" : e.message); }
+    draft = null; toast("Deleted"); go("#/log");
   });
   s.querySelectorAll("[data-addroute]").forEach((b) => b.addEventListener("click", (e) => {
     e.preventDefault(); readForm();
@@ -699,7 +727,8 @@ function renderCrags() {
     .filter((l) => !ql || l.name.toLowerCase().includes(ql) || l.country.toLowerCase().includes(ql) || [...l.sectors.values()].some((s) => s.name.toLowerCase().includes(ql)))
     .sort((a, b) => a.name.localeCompare(b.name));
   const nRoutes = (l) => [...l.sectors.values()].reduce((t, s) => t + (s.routes?.length || 0), 0);
-  const extra = (x) => (x.info?.notes || x.info?.files?.length ? " · 📝" : "");
+  const off = offlineCrags();
+  const extra = (x, loc) => (x.info?.notes || x.info?.files?.length ? " · 📝" : "") + (off[offlineKey(loc, x.name)] ? " · 📥" : "");
   main.innerHTML = `
     <header class="bar"><h1>Crags</h1></header>
     <div class="filters"><input type="search" id="c-q" placeholder="Search crags and sectors" value="${esc(ui.cq || "")}"></div>
@@ -709,8 +738,8 @@ function renderCrags() {
       const whole = l.sectors.get("");
       return `<section><h2 class="yh"><a class="crag-link" href="${cragHref(l.name, "")}">${esc(l.name)} ›</a><small>${esc([l.country, l.outings ? `${l.outings} outing${l.outings > 1 ? "s" : ""}` : "", nRoutes(l) ? `${nRoutes(l)} routes` : ""].filter(Boolean).join(" · "))}</small></h2>
       ${secs.length ? `<ul class="list">${secs.map((sct) => `<li><a class="item" href="${cragHref(l.name, sct.name)}">
-        <span class="txt"><b>${esc(sct.name)}</b><small>${esc([sct.outings.length ? `${sct.outings.length} outing${sct.outings.length > 1 ? "s" : ""}` : "", sct.routes ? `${sct.routes.length} routes` : "no route list"].filter(Boolean).join(" · "))}${extra(sct)}</small></span>
-        <span class="cnt">›</span></a></li>`).join("")}</ul>` : `<ul class="list"><li><a class="item" href="${cragHref(l.name, "")}"><span class="txt"><b class="dim">Whole crag — no sectors yet</b><small>${esc([whole?.routes ? `${whole.routes.length} routes` : "no route list"].join(""))}${whole ? extra(whole) : ""}</small></span><span class="cnt">›</span></a></li></ul>`}</section>`;
+        <span class="txt"><b>${esc(sct.name)}</b><small>${esc([sct.outings.length ? `${sct.outings.length} outing${sct.outings.length > 1 ? "s" : ""}` : "", sct.routes ? `${sct.routes.length} routes` : "no route list"].filter(Boolean).join(" · "))}${extra(sct, l.name)}</small></span>
+        <span class="cnt">›</span></a></li>`).join("")}</ul>` : `<ul class="list"><li><a class="item" href="${cragHref(l.name, "")}"><span class="txt"><b class="dim">Whole crag — no sectors yet</b><small>${esc([whole?.routes ? `${whole.routes.length} routes` : "no route list"].join(""))}${whole ? extra(whole, l.name) : ""}</small></span><span class="cnt">›</span></a></li></ul>`}</section>`;
     }).join("")}`;
   const q = $("#c-q");
   q.oninput = () => { ui.cq = q.value; const pos = q.selectionStart; renderCrags(); const n = $("#c-q"); n.focus(); n.setSelectionRange(pos, pos); markSelected(); };
@@ -729,6 +758,19 @@ function cragsArrived() {
   if (!saved.routes?.length && !saved.info) return;
   cragDraft = null; route();
 }
+/** Every topo / file of a sector, or of the whole crag (all its sectors). */
+function cragFiles(loc, sec) {
+  const c = cragFor(loc); if (!c) return [];
+  if (sec) return [...(cragSaved(loc, sec).info?.files || [])];
+  return [...new Set(Object.values(c.info || {}).flatMap((i) => i.files || []))];
+}
+const fmtMB = (b) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+function offNote(loc, sec) {
+  const e = offlineCrags()[offlineKey(loc, sec)];
+  return e ? `Saved ${fmtDate(e.saved)} · ${e.files.length} file${e.files.length === 1 ? "" : "s"}, ${fmtMB(e.bytes)} — topos, notes and route list work without signal`
+    : `Topos${sec ? "" : " of all sectors"}, notes and route list, for use without signal`;
+}
+
 function openCrag(id) {
   if (id === "new") return openNewCrag();
   const [loc, sec] = (id || "").split("&").map((x) => decodeURIComponent(x || ""));
@@ -749,6 +791,8 @@ function openCrag(id) {
       <h1>${esc(sec || loc)}</h1>
       <p class="sub">${esc([country, outs.length ? `${outs.length} outing${outs.length > 1 ? "s" : ""}` : "no outings yet", saved.date ? `route list from theCrag, ${fmtDate(saved.date)}` : ""].filter(Boolean).join(" · "))}</p>
       ${secNames.length ? `<div class="links">${secNames.map((x) => `<a href="${cragHref(loc, x.name)}">${esc(x.name)}</a>`).join("")}</div>` : ""}
+      <label class="offline-row"><input type="checkbox" id="c-off" ${offlineCrags()[offlineKey(loc, sec)] ? "checked" : ""}>
+        <span><b>📥 Keep on this device</b><small id="c-off-note">${offNote(loc, sec)}</small></span></label>
     </div>
     <form class="form" onsubmit="return false" style="padding-top:0">
       <fieldset><legend>Details</legend>
@@ -784,6 +828,21 @@ function openCrag(id) {
     </form>`);
   hydrate(sheet);
   const s = sheet, f = s.querySelector("form");
+  $("#c-off", s).onchange = async (e) => {
+    const box = e.target, note = $("#c-off-note", s);
+    box.disabled = true;
+    try {
+      if (box.checked) {
+        const files = cragFiles(loc, sec);
+        await keepCragOffline(loc, sec, files, (i, n) => { note.textContent = `Downloading ${i} of ${n}…`; });
+        toast(files.length ? "Saved on this device" : "Notes and routes saved — add topos and they'll be kept too");
+      } else { await dropCragOffline(loc, sec); toast("Removed from this device"); }
+    } catch (err) {
+      box.checked = !box.checked;
+      toast(isOfflineError(err) ? "Needs a connection to download" : err.message);
+    }
+    note.textContent = offNote(loc, sec); box.disabled = false;
+  };
   const readAll = () => {
     D.routes = [...s.querySelectorAll(".crag-routes .route")].map((row) => ({ ...routes[+row.dataset.i], grade: $(".g", row).value.trim(), name: $(".n", row).value.trim() }));
     D.name = f.elements.cname.value.trim(); if (f.elements.cloc) D.loc = f.elements.cloc.value.trim();
@@ -865,10 +924,14 @@ function openCrag(id) {
         c.info[sk] = info;   // kept even when empty, so a crag added by hand stays listed
       });
       cragDraft = null; toast("Saved");
+      if (offlineCrags()[offlineKey(loc, sec)]) {   // kept offline: follow renames and new files
+        if (offlineKey(loc, sec) !== offlineKey(newLoc, newSec)) await dropCragOffline(loc, sec);
+        keepCragOffline(newLoc, newSec, cragFiles(newLoc, newSec)).catch(() => {});
+      }
       const nh = cragHref(newLoc, newSec);
       renderTab("crags");
       if (location.hash !== nh) location.replace(nh); else openCrag(nh.slice(4));
-    } catch (err) { toast(err.message); }
+    } catch (err) { toast(isOfflineError(err) ? "Editing crags needs a connection — your changes are still here, save again when online" : err.message); }
     btn.disabled = false; btn.textContent = "Save";
   };
   s.querySelector("[data-cdel]")?.addEventListener("click", async () => {
@@ -1185,6 +1248,18 @@ async function saveDraft(isNew) {
   for (const r of draft.routes || []) delete r._g;
   const btn = sheet.querySelector("[data-save]");
   btn.disabled = true; btn.textContent = "Saving…";
+  const clean0 = () => { const c = { ...draft }; delete c._saved; delete c.review; return c; };
+  const saveOffline = async () => {
+    await queueActivity(clean0(), pending);
+    pending = []; sessionStorage.removeItem("fromIdea");
+    toast("Saved on this device — it uploads when you're back online", 4000);
+    const id = draft.id; draft = null;
+    location.replace(`#/a/${id}`);
+  };
+  if (!navigator.onLine || isQueued(draft.id)) {
+    try { return await saveOffline(); }
+    catch (e) { toast(e.message || "Couldn't save"); btn.disabled = false; btn.textContent = "Save"; return; }
+  }
   try {
     for (const [i, p] of pending.entries()) {
       toast(`Uploading ${i + 1} of ${pending.length}…`, 60000);
@@ -1204,6 +1279,7 @@ async function saveDraft(isNew) {
     const id = draft.id; draft = null;
     location.replace(`#/a/${id}`);
   } catch (e) {
+    if (isOfflineError(e)) { try { return await saveOffline(); } catch (e2) { e = e2; } }
     toast(e.message || "Couldn't save");
     btn.disabled = false; btn.textContent = "Save";
   }
@@ -1523,6 +1599,8 @@ function openSettings() {
       ${providerKey === "dropbox" ? `<p class="hint">Your logbook is in Dropbox ▸ Apps ▸ the Logbook app folder.</p>` : `
       <label class="form">Logbook folder in ${providerKey === "google" ? "Google Drive" : "OneDrive"}<input id="folder" value="${esc(backend.root)}"></label>
       <p class="hint">Must match the folder the Mac app uses (default: Logbook).</p>`}`}
+      <h3>On this device</h3>
+      <div id="offline-box"><p class="hint">…</p></div>
       <p><button class="btn" id="reload">Reload</button></p>
       <p><button class="btn danger" id="signout">${isDemo ? "Leave demo" : "Sign out / switch storage"}</button></p>
       <p class="hint">Add to your Home Screen: Share ▸ Add to Home Screen.</p>
@@ -1531,6 +1609,30 @@ function openSettings() {
   $("#folder", sheet)?.addEventListener("change", (e) => { localStorage.setItem("logbook.folder", e.target.value.trim() || "Logbook"); localStorage.removeItem("logbook.cache"); location.reload(); });
   $("#reload", sheet).onclick = async () => { try { await refresh(); toast("Up to date"); } catch (e) { toast(e.message); } };
   $("#signout", sheet).onclick = () => backend.signOut();
+  renderOfflineBox();
+}
+
+async function renderOfflineBox() {
+  const box = $("#offline-box", sheet); if (!box) return;
+  const q = outbox(), off = Object.entries(offlineCrags()).sort((a, b) => a[1].loc.localeCompare(b[1].loc)), est = await usage();
+  box.innerHTML = `
+    ${q.length ? `<div class="review queued"><b>⏳ ${q.length} outing${q.length > 1 ? "s" : ""} waiting to upload</b>
+      <span>${q.map((e) => esc(titleOf(e.item))).join(", ")}</span><div class="row"><button class="btn small primary" id="send-now">Upload now</button></div></div>`
+      : `<p class="hint">Outings saved without a connection wait here and upload when you're back online.</p>`}
+    ${off.length ? `<ul class="list">${off.map(([k, e]) => `<li><div class="item"><span class="txt"><b>📥 ${esc(e.sec ? `${e.loc} › ${e.sec}` : e.loc)}</b><small>${e.files.length} file${e.files.length === 1 ? "" : "s"} · ${fmtMB(e.bytes)} · ${esc(fmtDate(e.saved))}</small></span>
+      <button class="btn small" data-unpin="${esc(k)}">Remove</button></div></li>`).join("")}</ul>`
+      : `<p class="hint">No crags kept offline yet: open a crag or sector and switch on “Keep on this device”.</p>`}
+    ${est?.usage != null ? `<p class="hint">Using ${fmtMB(est.usage)} on this device.</p>` : ""}`;
+  $("#send-now", box)?.addEventListener("click", async (e) => {
+    if (!navigator.onLine) return toast("Still offline");
+    e.target.disabled = true; await sendOutbox();
+    if (outbox().length) toast("Couldn't upload yet — try again in a moment");
+    renderOfflineBox();
+  });
+  box.querySelectorAll("[data-unpin]").forEach((b) => (b.onclick = async () => {
+    const e = offlineCrags()[b.dataset.unpin]; if (e) await dropCragOffline(e.loc, e.sec);
+    renderOfflineBox();
+  }));
 }
 
 boot();
