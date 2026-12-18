@@ -24,10 +24,10 @@ async function boot() {
   $("#who").textContent = backend.user;
   if (loadCached()) route();
   else main.innerHTML = `<div class="empty">Loading your logbook…</div>`;
-  try { await refresh(); route(); loadCrags(); }
+  try { await refresh(); route(); loadCrags().then(cragsArrived); }
   catch (e) { if (e.message !== "redirecting") toast(e.message); }
   document.addEventListener("visibilitychange", async () => {
-    if (document.visibilityState === "visible") { try { await refresh(); if (!sheet.open) route(); loadCrags(); } catch {} }
+    if (document.visibilityState === "visible") { try { await refresh(); if (!sheet.open) route(); loadCrags().then(cragsArrived); } catch {} }
   });
 }
 
@@ -252,9 +252,47 @@ async function openPhoto(path) {
     img.onload = () => { const el = v.querySelector(".vwrap img"); if (el) el.src = full; };
     img.src = full;
   }).catch(() => {});
-  v.querySelector(".vwrap img").onclick = (e) => v.classList.toggle("zoom");
+  zoomable(v, v.querySelector(".vwrap"), v.querySelector(".vwrap img"));
   v.querySelector(".close").onclick = () => { v.close(); v.remove(); };
   v.querySelector(".full").onclick = async () => window.open(await backend.downloadURL(path), "_blank");
+}
+
+/** Pinch (touch), ctrl/trackpad wheel and tap to zoom an image inside a scrolling wrapper. */
+function zoomable(v, wrap, im) {
+  let s = 1, pinch = null, moved = false;
+  const fitW = () => Math.min(wrap.clientWidth, wrap.clientHeight * (im.naturalWidth || 1) / (im.naturalHeight || 1));
+  const at = (x, y) => { const r = wrap.getBoundingClientRect(); return [x - r.left, y - r.top]; };
+  function setScale(ns, cx = wrap.clientWidth / 2, cy = wrap.clientHeight / 2) {
+    ns = Math.max(1, Math.min(ns, 10));
+    const ox = (wrap.scrollLeft + cx) / wrap.scrollWidth, oy = (wrap.scrollTop + cy) / wrap.scrollHeight;
+    s = ns; v.classList.toggle("zoom", s > 1.01);
+    im.style.width = s > 1.01 ? Math.round(fitW() * s) + "px" : "";
+    wrap.scrollLeft = ox * wrap.scrollWidth - cx; wrap.scrollTop = oy * wrap.scrollHeight - cy;
+  }
+  const dist = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+  wrap.addEventListener("touchstart", (e) => {
+    if (e.touches.length === 2) { e.preventDefault(); pinch = { d: dist(e.touches), s }; moved = true; }
+    else moved = false;
+  }, { passive: false });
+  wrap.addEventListener("touchmove", (e) => {
+    if (pinch && e.touches.length === 2) {
+      e.preventDefault();
+      const t = e.touches, [cx, cy] = at((t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+      setScale(pinch.s * dist(t) / pinch.d, cx, cy);
+    } else moved = true;
+  }, { passive: false });
+  wrap.addEventListener("touchend", (e) => { if (e.touches.length < 2) pinch = null; });
+  wrap.addEventListener("wheel", (e) => {
+    if (!e.ctrlKey) return;   // trackpad pinch / ctrl+scroll
+    e.preventDefault();
+    const [cx, cy] = at(e.clientX, e.clientY);
+    setScale(s * Math.exp(-e.deltaY / 100), cx, cy);
+  }, { passive: false });
+  im.onclick = (e) => {
+    if (moved) { moved = false; return; }
+    const [cx, cy] = at(e.clientX, e.clientY);
+    setScale(s > 1.01 ? 1 : 3, cx, cy);
+  };
 }
 
 const linkify = (t) => esc(t).replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
@@ -627,12 +665,22 @@ function renderCrags() {
 let cragDraft = null;
 const fileName = (p) => p.split("/").pop().replace(/-[a-z0-9]{6,9}(\.\w+)$/, "$1");
 const isImagePath = (p) => /\.(jpe?g|png|gif|webp|heic)$/i.test(p);
+/** A crag page opened before routes.json had loaded shows an empty draft: rebuild it (unless edited) so saving can't wipe files. */
+function cragsArrived() {
+  const d = cragDraft;
+  if (!d?.empty || d.pending.length || d.pasted || d.routes.length || d.notes || d.files.length) return;
+  if (!sheet.open || !location.hash.startsWith("#/c/")) return;
+  const [loc, sec] = d.id.split("&").map((x) => decodeURIComponent(x || ""));
+  const saved = cragSaved(loc, sec);
+  if (!saved.routes?.length && !saved.info) return;
+  cragDraft = null; route();
+}
 function openCrag(id) {
   if (id === "new") return openNewCrag();
   const [loc, sec] = (id || "").split("&").map((x) => decodeURIComponent(x || ""));
   if (!loc) return go("#/crags");
   const saved = cragSaved(loc, sec);
-  if (!cragDraft || cragDraft.id !== id) cragDraft = { id, name: sec || loc, loc, routes: structuredClone(saved.routes || []), notes: saved.info?.notes || "", files: [...(saved.info?.files || [])], pending: [], pasted: false };
+  if (!cragDraft || cragDraft.id !== id) cragDraft = { id, name: sec || loc, loc, routes: structuredClone(saved.routes || []), notes: saved.info?.notes || "", files: [...(saved.info?.files || [])], pending: [], pasted: false, empty: !saved.routes?.length && !saved.info };
   const D = cragDraft;
   const outs = data.activities.filter((a) => isCragOuting(a) && atSector(a, loc, sec)).sort((x, y) => (x.date < y.date ? 1 : -1));
   const done = new Map();
@@ -660,7 +708,7 @@ function openCrag(id) {
         ${D.files.length ? `<div class="grid edit docs">${D.files.map((p) => {
           const pend = D.pending.find((x) => x.path === p);
           return `<div class="ph whole${isImagePath(p) ? "" : " file"}" data-f="${esc(p)}">${isImagePath(p)
-            ? `<img ${pend ? `src="${pend.preview}"` : `data-thumb="${esc(p)}"`} alt="">`
+            ? `<img ${pend ? `src="${pend.preview}"` : `data-thumb="${esc(p)}" data-size="large"`} alt="">`
             : `<span class="fname">📄<small>${esc(fileName(p))}</small></span>`}<button class="x" aria-label="Remove">✕</button></div>`;
         }).join("")}</div>` : `<p class="hint">Guidebook scans, topos, screenshots or PDFs.</p>`}
         <label class="btn small">+ Add photos or files<input type="file" id="cf-in" accept="image/*,application/pdf" multiple hidden></label>
