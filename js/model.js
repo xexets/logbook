@@ -38,6 +38,15 @@ export const STYLES = {
   onsight: "Onsight", flash: "Flash", redpoint: "Redpoint",
   toprope: "Top rope", second: "Seconded", attempt: "Attempt",
 };
+/** Sport climbs (and climbing gym): who led, and whether it was a first send or a repeat. */
+export const SPORT_STYLES = {
+  onsight: "Led-Onsight", flash: "Led-Flash", redpoint: "Led-Redpoint", repeat: "Led-Repeat",
+  toprope: "Top rope", attempt: "Attempt",
+};
+export const SENT = ["onsight", "flash", "redpoint", "repeat"];
+const isSport = (k) => k === "sportClimb" || k === "climbingGym";
+export const stylesFor = (kind, pitch = false) => (pitch ? PITCH_STYLES : isSport(kind) ? SPORT_STYLES : STYLES);
+export const styleLabel = (kind, style, pitch = false) => stylesFor(kind, pitch)[style] || STYLES[style] || SPORT_STYLES[style] || style;
 
 export const uuid = () =>
   (crypto.randomUUID ? crypto.randomUUID() : "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {

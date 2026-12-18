@@ -1,5 +1,5 @@
 import {
-  KINDS, kindOf, kindImg, isCragDay, isClimbing, hasPitches, PITCH_STYLES, hasGrade, STYLES, newActivity, newIdea, yearOf, coverOf, titleOf, placeLine,
+  KINDS, kindOf, kindImg, isCragDay, isClimbing, hasPitches, PITCH_STYLES, hasGrade, STYLES, stylesFor, styleLabel, SENT, newActivity, newIdea, yearOf, coverOf, titleOf, placeLine,
   fmtKm, fmtM, fmtDur, fmtDate, summary, gradeScore, gradeLabel, topGrade, parseRoutes, parseCragList, esc, uuid, normName, sectorsOf, setSectors, pitchGroups,
 } from "./model.js";
 import { parseGPX, gpxStats, profile, latlngs } from "./gpx.js";
@@ -221,7 +221,7 @@ async function openRecord(id) {
 
 function recordRoutes(a) {
   const pitch = hasPitches(a.kind), secs = sectorsOf(a);
-  const row = (r, i) => `<tr>${pitch ? `<td class="dim">P${i + 1}</td>` : ""}<td><b>${esc(r.grade || "–")}</b></td><td>${esc(r.name || "—")}</td><td class="${["onsight", "flash", "redpoint"].includes(r.style) ? "" : "dim"}">${esc((pitch ? PITCH_STYLES : STYLES)[r.style] || r.style)}</td></tr>`;
+  const row = (r, i) => `<tr>${pitch ? `<td class="dim">P${i + 1}</td>` : ""}<td><b>${esc(r.grade || "–")}</b></td><td>${esc(r.name || "—")}</td><td class="${SENT.includes(r.style) ? "" : "dim"}">${esc(styleLabel(a.kind, r.style, pitch))}</td></tr>`;
   const head = (t) => `<tr class="grp"><td colspan="${pitch ? 4 : 3}">${t}</td></tr>`;
   if (pitch) {
     const groups = pitchGroups(a), named = groups.length > 1 || groups[0]?.route || (secs.length > 1);
@@ -458,7 +458,7 @@ function renderEditor(isNew) {
 
 const routeRow = (r, i = 0, pitch = false, dl = "dl-r-0") => `<div class="route${pitch ? " pitch" : ""}" data-id="${r.id}">
   ${pitch ? `<span class="pn">P${i + 1}</span>` : ""}<input class="g" value="${esc(r.grade)}" placeholder="${pitch ? "5b" : "6a"}"><input class="n" value="${esc(r.name)}" placeholder="${pitch ? "Pitch notes" : "Route"}"${pitch ? "" : ` list="${dl}" autocomplete="off"`}>
-  <select class="s">${Object.entries(pitch ? PITCH_STYLES : STYLES).map(([k, v]) => opt(k, v, r.style)).join("")}</select>
+  <select class="s">${Object.entries({ ...stylesFor(draft?.kind, pitch), ...(r.style && !stylesFor(draft?.kind, pitch)[r.style] ? { [r.style]: styleLabel(draft?.kind, r.style) } : {}) }).map(([k, v]) => opt(k, v, r.style)).join("")}</select>
   <button class="x" aria-label="Remove">✕</button></div>`;
 
 // ---- sectors and route groups in the editor
@@ -904,6 +904,15 @@ function routesNote(place, sector) {
   if (sec) { const d = crag.dates?.[sec.key]; return `${sec.routes.length} routes known at ${esc(sec.key)}${d ? ` (from theCrag, ${fmtDate(d)})` : ""} — start typing a name.`; }
   return `${sector ? `No list for ${esc(sector)} yet; ` : ""}${routeList(place, "").length} routes known elsewhere at ${esc(crag.name)} — start typing a name.`;
 }
+const plain = (t) => normName(t).normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+/** Was this route led clean at this place in an outing before `date` (other than outing `id`)? */
+function sentBefore(place, name, id, date) {
+  if (!place || !name) return false;
+  const p = plain(place), n = plain(name), d = (date || "9999").slice(0, 10);
+  return data.activities.some((a) => a.id !== id && a.date.slice(0, 10) < d && plain(a.place) === p &&
+    (a.routes || []).some((r) => plain(r.name) === n && SENT.includes(r.style)));
+}
+
 function bindRouteSuggest(s) {
   const f = s.querySelector("form"); if (!f || !s.querySelector("#routes")) return;
   const secVals = () => [...f.querySelectorAll("input.sec")].map((i) => i.value.trim()).filter(Boolean);
@@ -938,6 +947,12 @@ function bindRouteSuggest(s) {
     const hit = findHit(inp.closest(".rgroup"), inp.value); if (!hit) return;
     inp.value = hit.name;
     const g = inp.closest(".route").querySelector(".g"); if (!g.value) g.value = hit.grade || "";
+  }));
+  // sport: a route already sent in an earlier outing here defaults to Led-Repeat
+  s.querySelectorAll("#routes .route:not(.pitch) .n").forEach((inp) => inp.addEventListener("change", () => {
+    const sel = inp.closest(".route").querySelector(".s");
+    if (!sel || sel.value !== "redpoint" || !sel.querySelector('option[value="repeat"]')) return;
+    if (sentBefore(f.elements.place.value, inp.value, draft?.id, f.elements.date?.value || draft?.date)) sel.value = "repeat";
   }));
   // multipitch: picking a known route names the group and sets out its pitches
   s.querySelectorAll("#routes .rn").forEach((inp) => inp.addEventListener("change", () => {
@@ -1220,7 +1235,7 @@ function records(list) {
     .map((x) => [x[0], x[1].value, x[2]])), (m) => m[2]);
   const hardestGrade = (t, kinds) => best(t, list.filter((a) => kinds.includes(a.kind)).map((a) => [a, gradeScore(a.grade, a.kind)?.value ?? null]).filter((x) => x[1] != null), (m) => m[0].grade);
   hardest("Hardest onsight", ["onsight", "flash"]);
-  hardest("Hardest redpoint", ["onsight", "flash", "redpoint"]);
+  hardest("Hardest redpoint", SENT);
   hardestGrade("Hardest multipitch", ["multipitch"]);
   hardestGrade("Hardest mountaineering", ["mountaineering", "winterMountaineering", "winterClimb"]);
   hardestGrade("Hardest via ferrata", ["ferrata"]);
@@ -1258,7 +1273,7 @@ function drawCharts(list) {
     const pts = [];
     for (const a of list) {
       const t = +new Date(a.date);
-      if (a.routes?.length) for (const r of a.routes) { const s = gradeScore(r.grade, a.kind); if (s?.scale === scale) pts.push({ x: t, y: s.value, style: STYLES[r.style] || r.style, label: `${r.grade} ${r.name || ""}` }); }
+      if (a.routes?.length) for (const r of a.routes) { const s = gradeScore(r.grade, a.kind); if (s?.scale === scale) pts.push({ x: t, y: s.value, style: styleLabel(a.kind, r.style), label: `${r.grade} ${r.name || ""}` }); }
       else { const s = gradeScore(a.grade, a.kind); if (s?.scale === scale) pts.push({ x: t, y: s.value, style: kindOf(a.kind).label, label: `${a.grade} ${titleOf(a)}` }); }
     }
     if (!pts.length) { $(`#w-${scale}`).remove(); continue; }
