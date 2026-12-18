@@ -88,9 +88,17 @@ class OneDrive {
 
   async downloadURL(path) {
     if (this.urls.has(path)) return this.urls.get(path);
-    const r = await this.api(this.item(path) + "?$select=id,@microsoft.graph.downloadUrl");
-    if (!r.ok) return null;
-    const u = (await r.json())["@microsoft.graph.downloadUrl"];
+    let u = null;
+    try {
+      const r = await this.api(this.item(path));
+      if (r.ok) u = (await r.json())["@microsoft.graph.downloadUrl"] || null;
+    } catch {}
+    if (!u) {
+      // no pre-signed link (it isn't always returned): download the file itself
+      const r = await this.api(this.item(path) + ":/content");
+      if (!r.ok) return null;
+      u = URL.createObjectURL(await r.blob());
+    }
     this.urls.set(path, u);
     return u;
   }

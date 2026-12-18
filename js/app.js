@@ -256,7 +256,10 @@ async function openPhoto(path) {
   }).catch(() => {});
   zoomable(v, v.querySelector(".vwrap"), v.querySelector(".vwrap img"));
   v.querySelector(".close").onclick = () => { v.close(); v.remove(); };
-  v.querySelector(".full").onclick = async () => window.open(await backend.downloadURL(path), "_blank");
+  v.querySelector(".full").onclick = () => {
+    const w = window.open("", "_blank");   // open now, so the browser doesn't block it as a pop-up
+    backend.downloadURL(path).then((u) => { if (!u) { w?.close(); return toast("Couldn't load the original"); } if (w) w.location = u; else location.href = u; });
+  };
 }
 
 /** Pinch (touch), ctrl/trackpad wheel and tap to zoom an image inside a scrolling wrapper. */
