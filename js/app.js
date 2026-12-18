@@ -244,8 +244,10 @@ async function openPhoto(path) {
   const v = document.createElement("dialog");
   v.className = "viewer";
   v.innerHTML = `<div class="vwrap"><img src="${esc(u)}" alt=""></div><button class="close" aria-label="Close">✕</button>
-    <button class="btn small full" aria-label="Open original">Original</button>`;
+    <button class="btn small full" aria-label="Open original">Original</button><span class="px"></span>`;
   document.body.append(v); v.showModal();
+  const shown = v.querySelector(".vwrap img"), px = () => { if (shown.naturalWidth) v.querySelector(".px").textContent = `${shown.naturalWidth} × ${shown.naturalHeight} px`; };
+  shown.addEventListener("load", px); px();
   backend.downloadURL(path).then((full) => {
     if (!full || full === u) return;
     const img = new Image();
@@ -757,6 +759,7 @@ function openCrag(id) {
   $("#cf-in", s).onchange = async (e) => {
     readAll();
     const dir = `crags/${(loc + (sec ? " - " + sec : "")).replace(/[^\w\- ]+/g, "_")}`;
+    const sizes = [];
     for (const file of e.target.files) {
       const img = file.type.startsWith("image/");
       // guide scans and topos: keep the original file (sharper lines) unless it is huge or a format browsers can't show
@@ -767,8 +770,10 @@ function openCrag(id) {
       const path = `${dir}/${base}-${Date.now().toString(36)}.${ext}`;
       D.pending.push({ path, blob, type: keep ? file.type : img ? "image/jpeg" : file.type || "application/pdf", preview: img ? URL.createObjectURL(blob) : null });
       D.files.push(path);
+      if (img) try { const b = await createImageBitmap(blob); sizes.push(`${b.width} × ${b.height}`); } catch {}
     }
     openCrag(id);
+    if (sizes.length) toast(`Image${sizes.length > 1 ? "s" : ""} received at ${sizes.join(", ")} px — tap Save to keep`);
   };
   s.querySelector("[data-csave]").onclick = async (e) => {
     readAll();

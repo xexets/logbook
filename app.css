@@ -173,6 +173,7 @@ dialog.viewer .vwrap { width: 100%; height: 100%; overflow: auto; -webkit-overfl
 dialog.viewer img { width: 100%; height: 100%; object-fit: contain; display: block; flex: none; margin: auto; cursor: zoom-in; }
 dialog.viewer.zoom img { height: auto; max-width: none; max-height: none; object-fit: unset; cursor: zoom-out; }
 dialog.viewer .close { position: absolute; top: calc(12px + var(--safe-t)); right: 12px; width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(255,255,255,.2); color: #fff; font-size: 18px; }
+dialog.viewer .px { position: absolute; top: calc(18px + var(--safe-t)); left: 14px; color: rgba(255,255,255,.75); font-size: 12px; text-shadow: 0 1px 2px #000; }
 dialog.viewer .full { position: absolute; bottom: calc(20px + var(--safe-b)); left: 50%; transform: translateX(-50%); }
 
 .review { background: color-mix(in srgb, #f5b400 16%, var(--card)); border-radius: 14px; padding: 12px; margin-bottom: 14px; display: grid; gap: 6px; }
