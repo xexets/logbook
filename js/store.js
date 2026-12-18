@@ -103,6 +103,17 @@ class OneDrive {
     return u;
   }
 
+  /** A same-origin link to view a file in the browser (OneDrive's own links force a download). */
+  async viewURL(path) {
+    const key = "view:" + path;
+    if (this.urls.has(key)) return this.urls.get(key);
+    const r = await this.api(this.item(path) + ":/content");
+    if (!r.ok) return null;
+    const u = URL.createObjectURL(await r.blob());
+    this.urls.set(key, u);
+    return u;
+  }
+
   /** Thumbnail URL for a photo; requests are batched 20 at a time. */
   thumb(path, size = "medium") {
     const hit = this.thumbs.get(path);

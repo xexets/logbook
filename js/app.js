@@ -258,8 +258,17 @@ async function openPhoto(path) {
   v.querySelector(".close").onclick = () => { v.close(); v.remove(); };
   v.querySelector(".full").onclick = () => {
     const w = window.open("", "_blank");   // open now, so the browser doesn't block it as a pop-up
-    backend.downloadURL(path).then((u) => { if (!u) { w?.close(); return toast("Couldn't load the original"); } if (w) w.location = u; else location.href = u; });
+    openFile(path, w);
   };
+}
+
+/** Show a stored file (original photo, PDF) in a tab opened beforehand by the click. */
+async function openFile(path, w) {
+  if (w) w.document.title = "Loading…";
+  const u = await (backend.viewURL ? backend.viewURL(path) : backend.downloadURL(path)).catch(() => null);
+  if (!u) { w?.close(); return toast("Couldn't load the file"); }
+  if (w) w.location = u;
+  else toast("Allow pop-ups for this site to open files");
 }
 
 /** Pinch (touch), ctrl/trackpad wheel and tap to zoom an image inside a scrolling wrapper. */
@@ -755,8 +764,7 @@ function openCrag(id) {
     t.onclick = () => {
       if (D.pending.some((x) => x.path === p)) return;
       if (isImagePath(p)) return openPhoto(p);
-      const w = window.open("", "_blank");
-      backend.downloadURL(p).then((u) => { if (w) w.location = u; else window.location = u; });
+      openFile(p, window.open("", "_blank"));
     };
   });
   $("#cf-in", s).onchange = async (e) => {
