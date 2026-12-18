@@ -600,12 +600,30 @@ function readForm() {
 }
 
 let editorIsNew = false;
+/** "Sistiana – Pilastro del Mitra": the title a new outing gets from its location and sector(s). */
+function autoTitle(f) {
+  const place = f.elements.place?.value.trim() || "";
+  const secs = [...f.querySelectorAll("input.sec")].map((i) => i.value.trim()).filter(Boolean);
+  return [place, secs.join(" / ")].filter(Boolean).join(" – ");
+}
+/** New outings: keep the title in step with location and sector until you type your own. */
+function bindAutoTitle(s, isNew) {
+  const f = s.querySelector("form"), t = f?.elements.title; if (!t) return;
+  if (draft._autoTitle === undefined) draft._autoTitle = isNew && !draft.title;
+  const sync = () => { if (draft._autoTitle) t.value = autoTitle(f); };
+  t.addEventListener("input", () => { draft._autoTitle = !t.value.trim(); if (draft._autoTitle) sync(); });
+  f.addEventListener("input", (e) => { if (e.target !== t) sync(); });
+  f.addEventListener("change", (e) => { if (e.target !== t) sync(); });
+  sync();
+}
+
 function bindEditor(isNew) {
   const s = sheet;
   editorIsNew = isNew;
   s.querySelector("[data-cancel]").onclick = () => { draft = null; pending = []; sessionStorage.removeItem("fromIdea"); back(); };
   s.querySelector("[name=kind]").onchange = () => { readForm(); renderEditor(isNew); };
   s.querySelector("[data-save]").onclick = () => saveDraft(isNew);
+  bindAutoTitle(s, isNew);
   s.querySelector("[data-delete]")?.addEventListener("click", async () => {
     if (!confirm("Delete this outing? Its GPX and photos stay in OneDrive.")) return;
     const q = outbox().find((e) => e.id === draft.id);
@@ -1248,6 +1266,8 @@ async function saveDraft(isNew) {
   for (const r of draft.routes || []) delete r._g;
   const btn = sheet.querySelector("[data-save]");
   btn.disabled = true; btn.textContent = "Saving…";
+  if (draft._autoTitle && !draft.title) draft.title = autoTitle(sheet.querySelector("form"));
+  delete draft._autoTitle;
   const clean0 = () => { const c = { ...draft }; delete c._saved; delete c.review; return c; };
   const saveOffline = async () => {
     await queueActivity(clean0(), pending);
