@@ -4,8 +4,8 @@ import {
 } from "./model.js";
 import { parseGPX, gpxStats, profile, latlngs } from "./gpx.js";
 import { backend, isDemo, PROVIDERS, providerKey, chooseProvider, data, loadCached, refresh, saveActivity, deleteActivity, saveIdea, deleteIdea, crags, loadCrags, saveSectorRoutes, mutateCrags, cragEntry, sectorKey, updateActivities,
-  queueActivity, syncOutbox, isOfflineError, keepCragOffline, dropCragOffline, offlineKey } from "./store.js";
-import { outbox, setOutbox, isQueued, offlineCrags, releaseFile, usage } from "./local.js";
+  queueActivity, syncOutbox, isOfflineError, fetchBlob, keepCragOffline, dropCragOffline, offlineKey } from "./store.js";
+import { outbox, setOutbox, isQueued, offlineCrags, releaseFile, getFile, usage } from "./local.js";
 
 const $ = (s, el = document) => el.querySelector(s);
 const main = $("#main"), sheet = $("#sheet");
@@ -118,7 +118,7 @@ function cleanup() { charts.forEach((c) => c.destroy()); charts = []; maps.forEa
 
 function renderTab(tab) {
   cleanup();
-  if (renderTab.last !== tab) window.scrollTo(0, 0);
+  if (renderTab.last !== tab) { window.scrollTo(0, 0); main.scrollTop = 0; }
   renderTab.last = tab;
   ({ log: renderLog, map: renderMap, stats: renderStats, ideas: renderIdeas, crags: renderCrags }[tab])();
   $("#add").onclick = () => go(tab === "ideas" ? "#/idea/new" : tab === "crags" ? "#/c/new" : "#/edit/new");
@@ -236,10 +236,7 @@ async function openRecord(id) {
   hydrate(sheet);
   sheet.querySelector("[data-back]").onclick = back;
   sheet.querySelectorAll("[data-photo]").forEach((b) => (b.onclick = () => openPhoto(b.dataset.photo, a.photos?.length ? a.photos : [b.dataset.photo])));
-  if ($("#dl", sheet)) $("#dl", sheet).onclick = async () => {
-    const u = await backend.downloadURL(a.gpxFile);
-    if (u) { const l = document.createElement("a"); l.href = u; l.download = a.gpxFile.split("/").pop(); l.target = "_blank"; l.click(); }
-  };
+  if ($("#dl", sheet)) $("#dl", sheet).onclick = (e) => downloadFile(a.gpxFile, e.currentTarget);
   $("#reviewed", sheet)?.addEventListener("click", async () => {
     const b = structuredClone(a); delete b.review;
     try { await saveActivity(b); toast("Marked as reviewed"); openRecord(a.id); } catch (e) { toast(e.message); }
@@ -273,7 +270,7 @@ async function openPhoto(path, list = [path]) {
   v.className = "viewer";
   v.innerHTML = `<div class="vwrap"><img alt=""></div><button class="close" aria-label="Close">✕</button>
     ${list.length > 1 ? `<button class="nav prev" aria-label="Previous photo">‹</button><button class="nav next" aria-label="Next photo">›</button>` : ""}
-    <button class="btn small full" aria-label="Open original">Original</button><span class="px"></span>`;
+    <div class="acts"><button class="btn small full" aria-label="Open original">Original</button><button class="btn small" data-save-file>Download</button></div><span class="px"></span>`;
   document.body.append(v); v.showModal();
   const shown = v.querySelector(".vwrap img"), pxEl = v.querySelector(".px");
   const px = () => { if (shown.naturalWidth) pxEl.textContent = `${list.length > 1 ? `${i + 1} / ${list.length} · ` : ""}${shown.naturalWidth} × ${shown.naturalHeight} px`; };
@@ -304,12 +301,50 @@ async function openPhoto(path, list = [path]) {
   }
   v.addEventListener("cancel", close);
   v.querySelector(".close").onclick = close;
+  v.querySelector("[data-save-file]").onclick = (e) => downloadFile(list[i], e.currentTarget);
   v.querySelector(".full").onclick = () => {
     const w = window.open("", "_blank");   // open now, so the browser doesn't block it as a pop-up
     openFile(list[i], w);
   };
   show(i);
 }
+
+/** Save a stored file (GPX, photo, topo, PDF): the share sheet on phones, an ordinary download on computers. */
+const readyFiles = new Map();
+async function downloadFile(path, btn) {
+  const label = btn && (btn.dataset.label ||= btn.textContent), say = (t) => { if (btn) btn.textContent = t; };
+  try {
+    let file = readyFiles.get(path);
+    if (!file) {
+      say("Preparing…");
+      const b = [...pending, ...ideaPending].find((x) => x.path === path)?.blob || (await getFile(path).catch(() => null)) || (await fetchBlob(path));
+      file = new File([b], /\.gpx$/i.test(path) ? path.split("/").pop() : fileName(path), { type: /\.gpx$/i.test(path) ? "application/gpx+xml" : b.type || "application/octet-stream" });
+    }
+    if (matchMedia("(pointer: coarse)").matches && navigator.canShare?.({ files: [file] })) {
+      try { await navigator.share({ files: [file] }); readyFiles.delete(path); }
+      catch (e) {
+        if (e.name === "NotAllowedError") {   // a slow download used up the tap: the file is ready, ask for one more
+          readyFiles.set(path, file); say("Tap to save"); return;
+        }
+        if (e.name !== "AbortError") throw e;
+      }
+    } else {
+      const l = document.createElement("a"), u = URL.createObjectURL(file);
+      l.href = u; l.download = file.name; document.body.append(l); l.click(); l.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 60000);
+    }
+    say(label);
+  } catch (e) {
+    say(label);
+    toast(isOfflineError(e) ? "Downloading needs a connection" : e.message || "Couldn't download the file");
+  }
+}
+
+// "Download" buttons in edit mode (GPX and photos)
+sheet.addEventListener("click", (e) => {
+  const b = e.target.closest("[data-dlp]"); if (!b) return;
+  e.preventDefault(); e.stopPropagation(); downloadFile(b.dataset.dlp, b);
+});
 
 /** Show a stored file (original photo, PDF) in a tab opened beforehand by the click. */
 async function openFile(path, w) {
@@ -391,7 +426,7 @@ const kindIcon = (k) => KINDS[k]?.noImg
 
 const tracks = new Map();
 async function loadTrack(path) {
-  if (!tracks.has(path)) tracks.set(path, backend.readText(path).then(parseGPX).catch(() => null));
+  if (!tracks.has(path)) tracks.set(path, getFile(path).catch(() => null).then((b) => (b ? b.text() : backend.readText(path))).then(parseGPX).catch(() => null));
   return tracks.get(path);
 }
 
@@ -486,7 +521,7 @@ function renderEditor(isNew) {
         <fieldset><legend>Track</legend>
           <div class="row gpx"><span>${a.gpxFile ? "〰︎ " + esc(a.gpxFile.split("/").pop()) : "No GPX track"}</span>
             <label class="btn small">${a.gpxFile ? "Replace" : "Import GPX"}<input type="file" id="gpx-in" hidden></label>
-            ${a.gpxFile ? `<button class="btn small" data-rmgpx>Remove</button>` : ""}</div>
+            ${a.gpxFile ? `<button class="btn small" data-dlp="${esc(a.gpxFile)}">Download</button><button class="btn small" data-rmgpx>Remove</button>` : ""}</div>
           <p class="hint" id="gpx-note"></p>
           <div class="row3">
             <label>Distance (km)<input name="distanceKm" inputmode="decimal" value="${a.distanceKm ?? ""}"></label>
@@ -552,7 +587,7 @@ function photoTile(p, a) {
   const isCover = (a.coverPhoto && a.photos.includes(a.coverPhoto) ? a.coverPhoto : a.photos[0]) === p;
   return `<div class="ph ${isCover ? "cover-on" : ""}" data-p="${esc(p)}">
     <img ${pend ? `src="${pend.preview}"` : `data-thumb="${esc(p)}"`} alt="">
-    <button class="star" aria-label="Use as cover">${isCover ? "★" : "☆"}</button><button class="x" aria-label="Remove">✕</button></div>`;
+    <button class="star" aria-label="Use as cover">${isCover ? "★" : "☆"}</button>${pend ? "" : `<button class="dlf low" data-dlp="${esc(p)}" aria-label="Download">⤓</button>`}<button class="x" aria-label="Remove">✕</button></div>`;
 }
 
 function readForm() {
@@ -825,7 +860,7 @@ function openCrag(id) {
           const pend = D.pending.find((x) => x.path === p);
           return `<div class="ph whole${isImagePath(p) ? "" : " file"}" data-f="${esc(p)}">${isImagePath(p)
             ? `<img ${pend ? `src="${pend.preview}"` : `data-thumb="${esc(p)}" data-size="large"`} alt="">`
-            : `<span class="fname">📄<small>${esc(fileName(p))}</small></span>`}<button class="x" aria-label="Remove">✕</button></div>`;
+            : `<span class="fname">📄<small>${esc(fileName(p))}</small></span>`}${pend ? "" : `<button class="dlf" aria-label="Download">⤓</button>`}<button class="x" aria-label="Remove">✕</button></div>`;
         }).join("")}</div>` : `<p class="hint">Guidebook scans, topos, screenshots or PDFs.</p>`}
         <label class="btn small">+ Add photos or files<input type="file" id="cf-in" accept="image/*,application/pdf" multiple hidden></label>
       </fieldset>
@@ -878,6 +913,7 @@ function openCrag(id) {
   s.querySelectorAll(".grid .ph").forEach((t) => {
     const p = t.dataset.f;
     t.querySelector(".x").onclick = (e) => { e.stopPropagation(); readAll(); D.files = D.files.filter((x) => x !== p); D.pending = D.pending.filter((x) => x.path !== p); openCrag(id); };
+    t.querySelector(".dlf")?.addEventListener("click", (e) => { e.stopPropagation(); downloadFile(p, e.currentTarget); });
     t.onclick = () => {
       if (D.pending.some((x) => x.path === p)) return;
       if (isImagePath(p)) return openPhoto(p);
@@ -1488,8 +1524,7 @@ function openIdeaRecord(id) {
   sheet.querySelectorAll("[data-photo]").forEach((b) => (b.onclick = () => openPhoto(b.dataset.photo, i.photos?.length ? i.photos : [b.dataset.photo])));
   $("#idea-done", sheet).onclick = () => { sessionStorage.setItem("fromIdea", i.id); draft = null; location.replace("#/edit/new"); };
   $("#idea-dl", sheet)?.addEventListener("click", async () => {
-    const u = await backend.downloadURL(i.gpxFile);
-    if (u) { const l = document.createElement("a"); l.href = u; l.download = i.gpxFile.split("/").pop(); l.target = "_blank"; l.click(); }
+    downloadFile(i.gpxFile, $("#idea-dl", sheet));
   });
   if (hasMap) drawIdeaMap(i);
 }
@@ -1534,7 +1569,7 @@ function openIdea(id) {
       <fieldset><legend>Track</legend>
         <div class="row gpx"><span>${i.gpxFile ? "〰︎ " + esc(i.gpxFile.split("/").pop()) : "No GPX track"}</span>
           <label class="btn small">${i.gpxFile ? "Replace" : "Import GPX"}<input type="file" id="igpx-in" hidden></label>
-          ${i.gpxFile ? `<button class="btn small" data-rmgpx>Remove</button>` : ""}</div>
+          ${i.gpxFile ? `<button class="btn small" data-dlp="${esc(i.gpxFile)}">Download</button><button class="btn small" data-rmgpx>Remove</button>` : ""}</div>
         <p class="hint" id="igpx-note"></p>
       </fieldset>
       <fieldset><legend>Position</legend>
@@ -1546,7 +1581,7 @@ function openIdea(id) {
       <fieldset><legend>Pictures / maps</legend>
         <div class="grid edit">${(i.photos || []).map((p) => { const pend = ideaPending.find((x) => x.path === p);
           const isCover = (i.coverPhoto && i.photos.includes(i.coverPhoto) ? i.coverPhoto : i.photos[0]) === p;
-          return `<div class="ph ${isCover ? "cover-on" : ""}" data-p="${esc(p)}"><img ${pend ? `src="${pend.preview}"` : `data-thumb="${esc(p)}"`} alt=""><button class="star" aria-label="Use as cover">${isCover ? "★" : "☆"}</button><button class="x">✕</button></div>`; }).join("")}</div>
+          return `<div class="ph ${isCover ? "cover-on" : ""}" data-p="${esc(p)}"><img ${pend ? `src="${pend.preview}"` : `data-thumb="${esc(p)}"`} alt=""><button class="star" aria-label="Use as cover">${isCover ? "★" : "☆"}</button>${pend ? "" : `<button class="dlf low" data-dlp="${esc(p)}" aria-label="Download">⤓</button>`}<button class="x">✕</button></div>`; }).join("")}</div>
         <label class="btn small">+ Add pictures<input type="file" id="ph-in" accept="image/*" multiple hidden></label>
       </fieldset>
       ${existing ? `<button class="btn primary" data-done>✓ Done it — add to logbook</button><button class="btn danger" data-delete>Delete idea</button>` : ""}

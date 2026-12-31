@@ -185,20 +185,28 @@ export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&a
 
 /** Reads a route list copied from a theCrag sector page ("6c★★ Malaka Sport 18m", numbers on their own lines). */
 const CRAG_GRADE = String.raw`(?:[3-9][abc]?\+?(?:\/[3-9]?[abc]\+?)?|(?:E\d{1,2}(?: \d[abc])?|(?:HVS|HVD|VS|HS|VD|S|D|M)(?: \d[abc])?|V\d{1,2}|[IVX]{1,4}[+-]?)(?=[\s★☆*]))`;
-const CRAG_STYLES = "Sport|Trad|Mixed trad|Mixed|Boulder|Top rope|Aid|Ice|Alpine|DWS|Via ferrata";
+const CRAG_STYLES = "Mixed trad|Sport|Trad|Mixed|Boulder|Top rope|Aid|Ice|Alpine|DWS|Via ferrata|Sportiva|Tradizionale|Mista|Artificiale|Ghiaccio|Alpinismo";
+const CRAG_STYLE_IT = { sportiva: "sport", tradizionale: "trad", mista: "mixed", artificiale: "aid", ghiaccio: "ice", alpinismo: "alpine" };
+// what follows the name on theCrag: style, length, bolts and/or pitches: "Sportiva", "Sport 18m, 6", "Trad 90m, 3", "Sport 9"
+const CRAG_TAIL = new RegExp(String.raw`^(.+?)(?:\s+(${CRAG_STYLES})(?:\s*Project)?(?:\s+\d+\s?m)?(?:,?\s*\d+){0,2}|\s+\d+\s?m(?:,\s*\d+)?)?(?:,?\s*\d+\s*(?:pitches|pitch|p|tiri|tiro))?(?:\s+\d+\s?m)?$`, "i");
+export function splitCragTail(t) {
+  const m = t.trim().match(CRAG_TAIL), st = m?.[2]?.toLowerCase();
+  return { name: (m ? m[1] : t).trim(), style: st ? CRAG_STYLE_IT[st] || st : "" };
+}
 export function parseCragList(text) {
   const out = [], seen = new Set();
-  const re = new RegExp(String.raw`^(?:\d{1,3}[.)]?\s+)?(${CRAG_GRADE})\s*[★☆*]*\s*(.+?)(?:\s+(${CRAG_STYLES}))?(?:\s+\d+\s?m)?(?:\s+\d+\s*(?:pitches|pitch|p))?(?:\s+\d+\s?m)?\s*$`, "i");
+  const re = new RegExp(String.raw`^(?:\d{1,3}[.)]?\s+)?(${CRAG_GRADE})\s*[★☆*]*\s*(.+)$`, "i");
   for (const raw of text.split(/\r?\n/)) {
     const l = raw.replace(/\s+/g, " ").trim();
     if (!l || /^\d{1,3}$/.test(l) || /^(warning|grade ?route|grade|route)\b/i.test(l)) continue;
     const m = l.match(re);
     if (!m) continue;
-    const name = m[2].replace(/[★☆]+/g, "").trim();
+    if (/^\d+\s?m\s+\d+\s/.test(m[2])) continue;   // "5a 20m 2 5c": the pitches of the route above, not a route
+    const { name, style } = splitCragTail(m[2].replace(/[★☆]+/g, " ").replace(/\s+/g, " "));
     if (!name || seen.has(name.toLowerCase())) continue;
     seen.add(name.toLowerCase());
     const r = { name, grade: m[1] };
-    if (m[3]) r.style = m[3].toLowerCase();
+    if (style) r.style = style;
     out.push(r);
   }
   return out;

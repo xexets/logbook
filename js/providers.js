@@ -110,6 +110,12 @@ export class Dropbox {
     return (await r.json()).rev || true;
   }
 
+  async blob(path) {
+    const r = await this.download(path);
+    if (!r.ok) throw new Error(`Couldn't download ${path} (${r.status})`);
+    return r.blob();
+  }
+
   async readText(path) {
     const r = await this.download(path);
     if (!r.ok) throw new Error(`Couldn't read ${path} (${r.status})`);

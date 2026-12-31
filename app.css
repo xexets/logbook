@@ -105,6 +105,9 @@ h3 { font-size: 15px; margin: 18px 0 8px; }
 .grid.edit .ph.cover-on { outline: 3px solid #f5b400; outline-offset: -3px; }
 .grid .ph .x, .grid .ph .star { position: absolute; top: 4px; width: 26px; height: 26px; border-radius: 50%; border: 0;
   background: rgba(0,0,0,.55); color: #fff; font-size: 14px; display: grid; place-items: center; }
+.grid .ph .dlf { position: absolute; top: 4px; left: 4px; min-width: 26px; height: 26px; border-radius: 13px; border: 0; padding: 0 7px;
+  background: rgba(0,0,0,.55); color: #fff; font-size: 14px; }
+.grid .ph .dlf.low { top: auto; bottom: 4px; }
 .grid .ph .x { right: 4px; } .grid .ph .star { left: 4px; color: #f5b400; }
 
 /* buttons */
@@ -126,8 +129,10 @@ h3 { font-size: 15px; margin: 18px 0 8px; }
 fieldset { border: 0; margin: 0; padding: 12px; background: var(--card); border-radius: 14px; display: grid; gap: 10px; }
 fieldset input, fieldset select, fieldset textarea { background: var(--field) !important; }
 legend { float: left; width: 100%; font-weight: 600; font-size: 15px; padding: 0; margin-bottom: 2px; }
-.route { display: grid; grid-template-columns: 58px minmax(0, 1fr) 104px 30px; gap: 6px; align-items: center; }
-.route input, .route select { padding: 8px; font-size: 15px; }
+.route { display: grid; grid-template-columns: 50px minmax(0, 1fr) 126px 24px; gap: 6px; align-items: center; }
+/* 16px or more everywhere: iPhone zooms the page (and leaves it zoomed) when a smaller field is tapped */
+.route input, .route select { padding: 8px; font-size: 16px; }
+.route select { padding: 8px 16px 8px 7px; background-position: calc(100% - 9px) 55%, calc(100% - 4px) 55%; }
 .route .x { border: 0; background: none; color: var(--dim); font-size: 16px; }
 details summary { color: var(--accent); font-size: 14px; padding: 4px 0; }
 details textarea { margin: 6px 0; }
@@ -141,7 +146,8 @@ details textarea { margin: 6px 0; }
 .mapwrap { position: fixed; inset: 0; bottom: calc(var(--tabs-h) + var(--safe-b)); }
 #bigmap { position: absolute; inset: 0; }
 .map-filters { position: absolute; top: calc(10px + var(--safe-t)); left: 10px; right: 60px; z-index: 450; display: flex; gap: 6px; }
-.map-filters select, .map-filters .btn { background-color: var(--card); box-shadow: 0 2px 8px rgba(0,0,0,.15); font-size: 14px; padding: 7px 24px 7px 10px; }
+.map-filters select, .map-filters .btn { background-color: var(--card); box-shadow: 0 2px 8px rgba(0,0,0,.15); font-size: 16px; padding: 7px 24px 7px 10px; }
+.map-filters .btn { font-size: 14px; }
 .map-filters .btn { padding: 7px 10px; flex: none; }
 .leaflet-popup-content { font: 14px/1.35 -apple-system, system-ui, sans-serif; }
 
@@ -180,7 +186,7 @@ dialog.viewer .nav { position: absolute; top: 50%; transform: translateY(-50%); 
 dialog.viewer .nav.prev { left: calc(8px + env(safe-area-inset-left)); }
 dialog.viewer .nav.next { right: calc(8px + env(safe-area-inset-right)); }
 dialog.viewer.zoom .nav { opacity: .35; }
-dialog.viewer .full { position: absolute; bottom: calc(20px + var(--safe-b)); left: 50%; transform: translateX(-50%); }
+dialog.viewer .acts { position: absolute; bottom: calc(20px + var(--safe-b)); left: 50%; transform: translateX(-50%); display: flex; gap: 8px; }
 
 .review { background: color-mix(in srgb, #f5b400 16%, var(--card)); border-radius: 14px; padding: 12px; margin-bottom: 14px; display: grid; gap: 6px; }
 .review span { font-size: 14px; }
@@ -221,7 +227,8 @@ em.warn { font-style: normal; color: #d97706; }
 @media (min-width: 1000px) {
   :root { --side: 210px; --list: 440px; }
   body { padding-left: var(--side); }
-  main { max-width: none; margin: 0; padding-bottom: 24px; }
+  /* the list scrolls on its own, so its scroll bar sits beside it and not at the window's edge */
+  main { max-width: none; margin: 0; padding-bottom: 24px; height: 100vh; overflow-y: auto; }
 
   /* tab bar -> sidebar */
   #tabs { top: 0; bottom: 0; right: auto; width: var(--side); height: auto; padding: 18px 10px; flex-direction: column;
@@ -235,7 +242,7 @@ em.warn { font-style: normal; color: #d97706; }
   #add em { display: inline; font-weight: 600; }
 
   /* Logbook / Ideas: list column + detail panel */
-  body[data-tab=log] main, body[data-tab=ideas] main, body[data-tab=crags] main { width: var(--list); border-right: 1px solid var(--line); min-height: 100vh; }
+  body[data-tab=log] main, body[data-tab=ideas] main, body[data-tab=crags] main { width: var(--list); border-right: 1px solid var(--line); }
   body[data-tab=log] #pane-empty, body[data-tab=ideas] #pane-empty, body[data-tab=crags] #pane-empty {
     display: grid; place-items: center; position: fixed; top: 0; bottom: 0; right: 0; left: calc(var(--side) + var(--list));
     color: var(--dim); text-align: center; z-index: 0; }
@@ -260,7 +267,7 @@ em.warn { font-style: normal; color: #d97706; }
   #toast { bottom: 20px; left: calc(50% + var(--side) / 2); }
 }
 
-.route.pitch { grid-template-columns: 24px 52px minmax(0, 1fr) 112px 26px; }
+.route.pitch { grid-template-columns: 22px 50px minmax(0, 1fr) 118px 24px; }
 .route .pn { color: var(--dim); font-size: 13px; font-variant-numeric: tabular-nums; }
 
 .providers { display: grid; gap: 10px; width: min(320px, 100%); }
@@ -309,3 +316,15 @@ em.warn { font-style: normal; color: #d97706; }
 .review.queued { background: color-mix(in srgb, #4a7fd8 16%, var(--card)); }
 #offline-box .item { display: flex; align-items: center; gap: 10px; }
 #offline-box .item .txt { flex: 1; min-width: 0; }
+
+/* long names, links and file names wrap or shorten: nothing may push a sheet wider than the screen */
+dialog#sheet { overflow-wrap: anywhere; }
+.form, .form label:not(.btn):not(.offline-row), fieldset, .rgroup, .outs { grid-template-columns: minmax(0, 1fr); }
+.sheet-bar { gap: 10px; }
+.sheet-bar > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sheet-bar > .link { white-space: nowrap; flex: none; }
+.btn { max-width: 100%; min-width: 0; }
+.routes td:first-child:not([colspan]), .routes td:last-child:not([colspan]) { white-space: nowrap; }
+.form .row.gpx { flex-wrap: wrap; }
+.form .row.gpx > span { flex: 1 1 100%; }
+.row2, .row3 { align-items: end; }
