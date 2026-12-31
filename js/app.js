@@ -194,10 +194,52 @@ function row(a) {
 function openSheet(html) {
   maps = maps.filter((m) => { if (sheet.contains(m.getContainer())) { m.remove(); return false; } return true; });
   sheet.innerHTML = html;
+  if (isWide()) spread(sheet);
   // On a wide screen the record opens in a side panel and the list stays usable
   if (!sheet.open) { if (isWide()) sheet.show(); else sheet.showModal(); }
   sheet.scrollTop = 0;
 }
+/** Computer: the parts of a page after each <!--col--> mark sit side by side when there's room, so wide screens are used. */
+function spread(root) {
+  for (const box of root.querySelectorAll(".pad, .form")) {
+    const nodes = [...box.childNodes], first = nodes.findIndex((n) => n.nodeType === 8 && n.data === "col");
+    if (first < 0) continue;
+    const cols = document.createElement("div"); cols.className = "cols";
+    let col = null;
+    for (const n of nodes.slice(first)) {
+      if (n.nodeType === 8 && n.data === "col") { n.remove(); col = document.createElement("div"); col.className = "col"; cols.append(col); }
+      else col.append(n);
+    }
+    cols.querySelectorAll(":scope > .col").forEach((c) => { if (!c.children.length) c.remove(); });
+    if (cols.children.length) box.append(cols);
+  }
+}
+
+// ---- draggable column dividers (computer). Widths are remembered on this device; CSS keeps them within the window.
+function bindDividers() {
+  const root = document.documentElement, W = { side: [150, 420], list: [300, 1600] };
+  const px = (k) => (k === "side" ? $("#tabs").offsetWidth : main.offsetWidth);
+  const set = (k, v) => {
+    if (v == null) { root.style.removeProperty(`--${k}-u`); localStorage.removeItem(`logbook.w.${k}`); }
+    else { v = Math.round(Math.max(W[k][0], Math.min(W[k][1], v))); root.style.setProperty(`--${k}-u`, v + "px"); localStorage.setItem(`logbook.w.${k}`, v); }
+    maps.forEach((m) => m.invalidateSize({ pan: false }));
+  };
+  for (const k of ["side", "list"]) {
+    const el = $(`#rz-${k}`), saved = +localStorage.getItem(`logbook.w.${k}`);
+    if (saved) set(k, saved);
+    el.onpointerdown = (e) => {
+      if (e.button) return;
+      e.preventDefault(); el.setPointerCapture(e.pointerId); el.classList.add("on");
+      const x0 = e.clientX, w0 = px(k);
+      el.onpointermove = (m) => set(k, w0 + m.clientX - x0);
+      el.onpointerup = el.onpointercancel = () => { el.onpointermove = null; el.classList.remove("on"); set(k, px(k)); };
+    };
+    el.ondblclick = () => set(k, null);
+    el.onkeydown = (e) => { const d = { ArrowLeft: -20, ArrowRight: 20 }[e.key]; if (d) { e.preventDefault(); set(k, px(k) + d); } };
+  }
+}
+bindDividers();
+
 function closeSheet(nav = true) {
   maps = maps.filter((m) => { if (sheet.contains(m.getContainer())) { m.remove(); return false; } return true; });
   if (sheet.open) sheet.close();
@@ -224,13 +266,16 @@ async function openRecord(id) {
       <p class="sub">${esc([fmtDate(a.date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }), placeLine(a)].filter(Boolean).join(" · "))}</p>
       ${isQueued(a.id) ? `<div class="review queued"><b>⏳ Waiting to upload</b><span>Saved on this device. It goes up to your storage next time the app is open with a connection.</span></div>` : ""}
       ${a.review ? `<div class="review"><b>⚠︎ To review</b><span>${esc(a.review)}</span><div class="row"><a class="btn small" href="#/edit/${a.id}">Fix it</a><button class="btn small primary" id="reviewed">Looks right</button></div></div>` : ""}
+      <!--col-->
       ${facts.length ? `<div class="facts">${facts.map(([k, v]) => `<div><small>${k}</small><b>${esc(v)}</b></div>`).join("")}</div>` : ""}
       ${a.gpxFile || a.latitude != null ? `<div class="map" id="rec-map"></div>` : ""}
       ${a.gpxFile ? `<div class="profile"><canvas id="rec-prof"></canvas></div>
         <div class="row gpx"><span>〰︎ ${esc(a.gpxFile.split("/").pop())}</span><button class="btn small" id="dl">Download GPX</button></div>` : ""}
+      <!--col-->
       ${a.routes?.length ? recordRoutes(a) : ""}
       ${a.partners ? `<p><small class="dim">Partners</small><br>${esc(a.partners)}</p>` : ""}
       ${a.notes ? `<div class="notes">${linkify(a.notes)}</div>` : ""}
+      <!--col-->
       ${a.photos?.length ? `<div class="grid">${a.photos.map((p) => `<button class="ph" data-photo="${esc(p)}"><img data-thumb="${esc(p)}" data-size="large" alt=""></button>`).join("")}</div>` : ""}
     </div>`);
   hydrate(sheet);
@@ -479,6 +524,7 @@ function renderEditor(isNew) {
   openSheet(`
     <div class="sheet-bar"><button class="link" data-cancel>Cancel</button><b>${isNew ? "New outing" : "Edit"}</b><button class="link strong" data-save>Save</button></div>
     <form class="form" onsubmit="return false">
+      <!--col-->
       <label>Title<input name="title" value="${esc(a.title)}" placeholder="e.g. An Teallach traverse"></label>
       <div class="row2">
         <label>Date<input type="date" name="date" value="${dateStr}"></label>
@@ -504,6 +550,7 @@ function renderEditor(isNew) {
         <div class="map small" id="pos-map"></div>
         <p class="hint" id="pos-note">${a.latitude != null ? `${(+a.latitude).toFixed(5)}, ${(+a.longitude).toFixed(5)} — tap the map to move it` : "Search, or tap the map to set the position"}</p>
       </fieldset>
+      <!--col-->
       ${crag ? `
         <fieldset><legend>Routes</legend>
           <div id="routes">${cragGroupsHTML(a)}</div>
@@ -540,6 +587,7 @@ function renderEditor(isNew) {
         </fieldset>` : ""}`}
       <label>Partners<input name="partners" value="${esc(a.partners)}"></label>
       <label>Notes<textarea name="notes" rows="6">${esc(a.notes)}</textarea></label>
+      <!--col-->
       <fieldset><legend>Photos</legend>
         <div class="grid edit">${(a.photos || []).map((p) => photoTile(p, a)).join("")}</div>
         <label class="btn small">+ Add photos<input type="file" id="ph-in" accept="image/*" multiple hidden></label>
@@ -848,6 +896,7 @@ function openCrag(id) {
         <span><b>📥 Keep on this device</b><small id="c-off-note">${offNote(loc, sec)}</small></span></label>
     </div>
     <form class="form" onsubmit="return false" style="padding-top:0">
+      <!--col-->
       <fieldset><legend>Details</legend>
         <label>${sec ? "Sector name" : "Crag name"}<input name="cname" value="${esc(D.name)}"></label>
         ${sec ? `<label>Location<input name="cloc" value="${esc(D.loc)}" list="dl-loc" autocomplete="off"></label>
@@ -864,6 +913,7 @@ function openCrag(id) {
         }).join("")}</div>` : `<p class="hint">Guidebook scans, topos, screenshots or PDFs.</p>`}
         <label class="btn small">+ Add photos or files<input type="file" id="cf-in" accept="image/*,application/pdf" multiple hidden></label>
       </fieldset>
+      <!--col-->
       <fieldset><legend>Routes (${routes.length})</legend>
         ${routes.length ? `<p class="hint">✓ marks routes you have logged here.</p>` : ""}
         <div class="crag-routes">${routes.map((r, i) => `<div class="route" data-i="${i}">
@@ -876,6 +926,7 @@ function openCrag(id) {
           <textarea id="crag-paste" rows="5" placeholder="6c★★ Malaka Sport 18m"></textarea>
           <button class="btn small" data-cpaste>Use this list</button></details>
       </fieldset>
+      <!--col-->
       ${outs.length ? `<fieldset><legend>Your outings here</legend><ul class="outs">${outs.map((a) => `<li><a href="#/a/${a.id}"><span>${esc(titleOf(a))}</span><small>${fmtDate(a.date)}</small></a></li>`).join("")}</ul></fieldset>` : ""}
       ${saved.routes || saved.info ? `<button class="btn danger" data-cdel>Delete route list, notes and files</button>` : ""}
     </form>`);
@@ -1511,11 +1562,14 @@ function openIdeaRecord(id) {
       <p class="sub">${esc([i.area, i.country].filter(Boolean).join(", "))}</p>
       <div class="chips idea-chips">${[i.grade && "Grade " + i.grade, i.solo === false ? "With partner" : "Solo", i.season && i.season !== "any" ? i.season[0].toUpperCase() + i.season.slice(1) : "Any season"].filter(Boolean).map((t) => `<span>${esc(t)}</span>`).join("")}</div>
       <button class="btn primary wide" id="idea-done">✓ Done it — add to logbook</button>
+      <!--col-->
       ${hasMap ? `<div class="map" id="idea-map"></div>` : ""}
       ${i.gpxFile ? `<div class="profile"><canvas id="idea-prof"></canvas></div>
         <div class="row gpx"><span>〰︎ ${esc(i.gpxFile.split("/").pop())}</span><button class="btn small" id="idea-dl">Download GPX</button></div>` : ""}
+      <!--col-->
       ${links.length ? `<h3>Links</h3><div class="links">${links.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">↗ ${esc(new URL(u).hostname)}</a>`).join("")}</div>` : ""}
       ${i.notes ? `<div class="notes">${linkify(i.notes)}</div>` : ""}
+      <!--col-->
       ${i.photos?.length ? `<div class="grid">${i.photos.map((p) => `<button class="ph" data-photo="${esc(p)}"><img data-thumb="${esc(p)}" data-size="large" alt=""></button>`).join("")}</div>` : ""}
       ${!hasMap && !i.notes && !links.length && !i.photos?.length ? `<p class="hint">Nothing added yet — tap Edit to add notes, links, pictures, a GPX track or a map position.</p>` : ""}
     </div>`);
@@ -1555,6 +1609,7 @@ function openIdea(id) {
   openSheet(`
     <div class="sheet-bar"><button class="link" data-cancel>Cancel</button><b>${existing ? "Trip idea" : "New trip idea"}</b><button class="link strong" data-save>Save</button></div>
     <form class="form" onsubmit="return false">
+      <!--col-->
       <label>Idea<input name="title" value="${esc(i.title)}" placeholder="e.g. Balza della Penna"></label>
       <div class="row2"><label>Area<input name="area" value="${esc(i.area)}" placeholder="Mercatale, Trieste, UK…" list="areas"></label>
         <label>Country<input name="country" value="${esc(i.country)}"></label></div>
@@ -1566,6 +1621,7 @@ function openIdea(id) {
       <label>Links<textarea name="links" rows="2" placeholder="Paste web links">${esc(i.links)}</textarea></label>
       ${links.length ? `<div class="links">${links.map((u) => `<a href="${esc(u)}" target="_blank" rel="noopener">↗ ${esc(new URL(u).hostname)}</a>`).join("")}</div>` : ""}
       <label>Notes<textarea name="notes" rows="5">${esc(i.notes)}</textarea></label>
+      <!--col-->
       <fieldset><legend>Track</legend>
         <div class="row gpx"><span>${i.gpxFile ? "〰︎ " + esc(i.gpxFile.split("/").pop()) : "No GPX track"}</span>
           <label class="btn small">${i.gpxFile ? "Replace" : "Import GPX"}<input type="file" id="igpx-in" hidden></label>
@@ -1578,6 +1634,7 @@ function openIdea(id) {
         <div class="map small" id="pos-map"></div>
         <p class="hint" id="pos-note">${i.latitude != null ? `${(+i.latitude).toFixed(5)}, ${(+i.longitude).toFixed(5)}` : "Search, or tap the map to set the position"}</p>
       </fieldset>
+      <!--col-->
       <fieldset><legend>Pictures / maps</legend>
         <div class="grid edit">${(i.photos || []).map((p) => { const pend = ideaPending.find((x) => x.path === p);
           const isCover = (i.coverPhoto && i.photos.includes(i.coverPhoto) ? i.coverPhoto : i.photos[0]) === p;
